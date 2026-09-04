@@ -475,6 +475,7 @@ class Session:
         cli = CommandNamespace(self, immediate=False)
         run = CommandNamespace(self, immediate=True)
         globals_map = {
+            "json": json,
             "ctx": self.ctx,
             "host": host,
             "fs": fs,

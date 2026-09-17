@@ -119,16 +119,37 @@ class McpHandlerTests(unittest.TestCase):
 
 
 class McpFramingTests(unittest.TestCase):
-    def test_content_length_frame_round_trip(self):
-        from pyrun.mcp import decode_frames, encode_frame
+    def test_stdio_round_trip_uses_newline_delimited_json(self):
+        import io
 
-        messages = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+        from pyrun.mcp import run_stdio
+
+        requests = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "pyrun_eval", "arguments": {"code": "print('hi')\n1 + 2"}}},
         ]
-        stream = b"".join(encode_frame(message) for message in messages)
+        stdin = io.BytesIO("".join(json.dumps(r) + "\n" for r in requests).encode())
+        stdout = io.BytesIO()
 
-        self.assertEqual(decode_frames(stream), messages)
+        self.assertEqual(run_stdio(stdin, stdout), 0)
+
+        lines = stdout.getvalue().split(b"\n")
+        self.assertEqual(lines[-1], b"")
+        responses = [json.loads(line) for line in lines[:-1]]
+        self.assertEqual([r["id"] for r in responses], [1, 2, 3])
+        self.assertEqual(responses[0]["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(responses[1]["result"], {})
+        evaluated = responses[2]["result"]["structuredContent"]["result"]
+        self.assertEqual(evaluated["value"], 3)
+        self.assertEqual(evaluated["console"], ["hi"])
+
+    def test_notifications_without_id_get_no_response(self):
+        from pyrun.mcp import McpServer
+
+        server = McpServer(SessionStore())
+        self.assertIsNone(server.handle({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {}}))
 
 
 if __name__ == "__main__":

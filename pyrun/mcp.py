@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sys
 from typing import Any, BinaryIO
 
@@ -38,8 +37,10 @@ class McpServer:
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any] | None:
         method = request.get("method")
-        if method == "notifications/initialized":
+        if "id" not in request:
             return None
+        if method == "ping":
+            return self._response(request, {})
         if method == "initialize":
             return self._response(
                 request, self._initialize_result(request.get("params"))
@@ -127,70 +128,33 @@ def tool_error(message: str) -> dict[str, Any]:
     }
 
 
-def encode_frame(message: dict[str, Any]) -> bytes:
-    body = json.dumps(message, separators=(",", ":")).encode("utf-8")
-    return f"Content-Length: {len(body)}\r\n\r\n".encode("ascii") + body
+def encode_message(message: dict[str, Any]) -> bytes:
+    return json.dumps(message, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
-def decode_frames(data: bytes) -> list[dict[str, Any]]:
-    messages: list[dict[str, Any]] = []
-    offset = 0
-    while offset < len(data):
-        header_end = data.find(b"\r\n\r\n", offset)
-        if header_end == -1:
-            raise ValueError("incomplete MCP frame header")
-        headers = data[offset:header_end].decode("ascii")
-        length = parse_content_length(headers)
-        body_start = header_end + 4
-        body_end = body_start + length
-        if body_end > len(data):
-            raise ValueError("incomplete MCP frame body")
-        messages.append(json.loads(data[body_start:body_end].decode("utf-8")))
-        offset = body_end
-    return messages
-
-
-def parse_content_length(headers: str) -> int:
-    for line in headers.split("\r\n"):
-        match = re.fullmatch(r"Content-Length: *(\d+)", line, flags=re.IGNORECASE)
-        if match:
-            return int(match.group(1))
-    raise ValueError("missing Content-Length header")
-
-
-def read_frame(stream: BinaryIO) -> dict[str, Any] | None:
-    header = read_until(stream, b"\r\n\r\n")
-    if header == b"":
-        return None
-    length = parse_content_length(header[:-4].decode("ascii"))
-    body = stream.read(length)
-    if len(body) != length:
-        raise ValueError("incomplete MCP frame body")
-    return json.loads(body.decode("utf-8"))
-
-
-def read_until(stream: BinaryIO, marker: bytes) -> bytes:
-    data = bytearray()
-    while not data.endswith(marker):
-        chunk = stream.read(1)
-        if chunk == b"":
-            if data:
-                raise ValueError("incomplete MCP frame header")
-            return b""
-        data.extend(chunk)
-    return bytes(data)
+def read_message(stream: BinaryIO) -> dict[str, Any] | None:
+    while True:
+        line = stream.readline()
+        if line == b"":
+            return None
+        if line.strip() == b"":
+            continue
+        message = json.loads(line.decode("utf-8"))
+        if not isinstance(message, dict):
+            raise ValueError("MCP message must be a JSON object")
+        return message
 
 
 def run_stdio(stdin: BinaryIO, stdout: BinaryIO) -> int:
     server = McpServer()
     while True:
-        request = read_frame(stdin)
+        request = read_message(stdin)
         if request is None:
             return 0
         response = server.handle(request)
         if response is None:
             continue
-        stdout.write(encode_frame(response))
+        stdout.write(encode_message(response))
         stdout.flush()
 
 

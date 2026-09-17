@@ -111,9 +111,9 @@ python -m pyrun.mcp
 pyrun-mcp
 ```
 
-The server uses MCP JSON-RPC messages framed with `Content-Length` headers. It
-supports `initialize`, `notifications/initialized`, `tools/list`, and
-`tools/call`. The single tool is `pyrun_eval`, which evaluates synchronous
+The server speaks the MCP stdio transport: one JSON-RPC message per line on
+stdin/stdout. It supports `initialize`, `ping`, `tools/list`, and `tools/call`;
+notifications (messages without `id`) are accepted and never answered. The single tool is `pyrun_eval`, which evaluates synchronous
 Python in a persistent Pyrun session.
 
 Tool input schema:
@@ -437,7 +437,7 @@ via `.input()`/`.stdin_from()` is unsupported for tmux commands.
 | Tool wrappers | Partial | Thin builders exist for sudo/authsudo, PowerShell, SSH, browser-cli, git, GitHub, and tmux. They do not install/probe tools and most return builders until `.run()`/`.text()`/`.json()`. |
 | Structured helpers | Partial | `text`, `seq`, `obj`, and `hr(...)` cover common shaping operations. Python cannot patch builtins like Hostrun patches JS prototypes. |
 | JSONL adapter | Implemented | One JSON request per line, persistent sessions, validation errors, JSON-compatible helper serialization, default auto-approve. |
-| MCP stdio server | Implemented | Minimal `initialize`, `notifications/initialized`, `tools/list`, and `tools/call` with `pyrun_eval`. Default auto-approve. |
+| MCP stdio server | Implemented | Newline-delimited `initialize`, `ping`, `tools/list`, and `tools/call` with `pyrun_eval`. Default auto-approve. Registered in Claude Code as `pyrun` (replaces `hostrun`). |
 | Approval mode | Partial | Library callers can choose pending approval; helper-mediated side effects return `needs_approval`. There is no approval resume protocol in JSONL/MCP yet. |
 | Sandboxing | Not implemented | Approval gating is not sandboxing. Arbitrary Python executes in-process unless an external sandbox/restriction is supplied. |
 | Docs and caveats | Partial | This prototype documents implemented slices and known gaps, but Hostrun remains the fuller reference surface. |

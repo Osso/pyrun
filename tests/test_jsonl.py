@@ -537,6 +537,92 @@ class JsonlProtocolTests(unittest.TestCase):
             process.terminate()
             process.wait(timeout=5)
 
+    def test_pi_agent_message_and_steer_roundtrip(self):
+        cases = [
+            (
+                "pi.agents.send_message('agent-1', 'hello')",
+                "agents.send_message",
+                {"toAgentId": "agent-1", "body": "hello"},
+            ),
+            (
+                "pi.agents.send_message('main', 'hello', to_session_id='s1', to_host='host', thread_id='t1', file_refs=[{'path': '/tmp/a', 'label': 'A'}])",
+                "agents.send_message",
+                {
+                    "toAgentId": "main",
+                    "body": "hello",
+                    "toSessionId": "s1",
+                    "toHost": "host",
+                    "threadId": "t1",
+                    "fileRefs": [{"path": "/tmp/a", "label": "A"}],
+                },
+            ),
+            (
+                "pi.agents.steer('agent-1', 'continue')",
+                "agents.steer",
+                {
+                    "agentId": "agent-1",
+                    "message": "continue",
+                    "targetCheckpoint": "next_model_call",
+                },
+            ),
+            (
+                "pi.agents.steer('agent-1', 'continue', target_checkpoint='custom', file_refs=[{'path': '/tmp/a'}])",
+                "agents.steer",
+                {
+                    "agentId": "agent-1",
+                    "message": "continue",
+                    "targetCheckpoint": "custom",
+                    "fileRefs": [{"path": "/tmp/a"}],
+                },
+            ),
+        ]
+        for code, method, params in cases:
+            for error in (False, True):
+                with self.subTest(code=code, error=error):
+                    process = subprocess.Popen(
+                        [sys.executable, "-m", "pyrun.jsonl"],
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    assert process.stdin is not None
+                    assert process.stdout is not None
+                    try:
+                        process.stdin.write(
+                            json.dumps({"code": code, "pi": {}, "pi_bridge": True})
+                            + "\n"
+                        )
+                        process.stdin.flush()
+                        request = json.loads(process.stdout.readline())
+                        self.assertEqual(
+                            request,
+                            {"type": "pi_request", "method": method, "params": params},
+                        )
+                        process.stdin.write(
+                            json.dumps(
+                                {"error": "denied"}
+                                if error
+                                else {"result": {"accepted": True}}
+                            )
+                            + "\n"
+                        )
+                        process.stdin.flush()
+                        result = json.loads(process.stdout.readline())
+                        if error:
+                            self.assertEqual(result["type"], "error")
+                            self.assertIn("denied", result["error"])
+                        else:
+                            self.assertEqual(result["type"], "completed")
+                            self.assertEqual(result["value"], {"accepted": True})
+                    finally:
+                        process.stdin.close()
+                        process.stdout.close()
+                        if process.stderr is not None:
+                            process.stderr.close()
+                        process.terminate()
+                        process.wait(timeout=5)
+
     def test_pi_request_roundtrip_through_jsonl_subprocess(self):
         process = subprocess.Popen(
             [sys.executable, "-m", "pyrun.jsonl"],

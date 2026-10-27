@@ -3261,6 +3261,45 @@ class PiAgents:
         return self._request_handler("agents.select", {"agentId": agent_id})
 
 
+    def send_message(
+        self,
+        to_agent_id: str,
+        body: str,
+        *,
+        to_session_id: str | None = None,
+        to_host: str | None = None,
+        thread_id: str | None = None,
+        file_refs: list[dict[str, str]] | None = None,
+    ) -> Any:
+        params: dict[str, Any] = {"toAgentId": to_agent_id, "body": body}
+        for key, value in (
+            ("toSessionId", to_session_id),
+            ("toHost", to_host),
+            ("threadId", thread_id),
+            ("fileRefs", file_refs),
+        ):
+            if value is not None:
+                params[key] = value
+        return self._request_handler("agents.send_message", params)
+
+    def steer(
+        self,
+        agent_id: str,
+        message: str,
+        *,
+        target_checkpoint: str = "next_model_call",
+        file_refs: list[dict[str, str]] | None = None,
+    ) -> Any:
+        params: dict[str, Any] = {
+            "agentId": agent_id,
+            "message": message,
+            "targetCheckpoint": target_checkpoint,
+        }
+        if file_refs is not None:
+            params["fileRefs"] = file_refs
+        return self._request_handler("agents.steer", params)
+
+
 class PiMessages:
     def __init__(self, request_handler: PiRequestHandler) -> None:
         self._request_handler = request_handler

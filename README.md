@@ -93,6 +93,8 @@ objects, bytes, and `hr(...)` wrappers are converted to JSON-compatible values.
 
 ### Pi bridge
 
+When the host supports these bridge methods, `pi.agents.send_message(to_agent_id, body, *, to_session_id=None, to_host=None, thread_id=None, file_refs=None)` sends an agent message. `pi.agents.steer(agent_id, message, *, target_checkpoint="next_model_call", file_refs=None)` steers an agent. File references are lists of dictionaries with a `path` and an optional `label`. Both methods return the host response and raise a Python exception on a bridge error.
+
 When a host enables the Pi bridge, `pi.models.set(provider, model_id, thinking_level=None)` switches the active Pi session to an authenticated model. It returns the selected model metadata and requested thinking level. `thinking_level` may be `off`, `minimal`, `low`, `medium`, `high`, or `xhigh`; Pi clamps it to model capabilities.
 
 ```python

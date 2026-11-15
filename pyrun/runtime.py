@@ -3572,6 +3572,9 @@ def evaluate_exec_with_trailing_expr(
 
 
 def to_json_value(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        # JSON has no NaN/Infinity; json.dumps would emit tokens consumers reject.
+        return repr(value)
     if value is None or isinstance(value, str | int | float | bool):
         return value
     if isinstance(value, CommandBuilder):

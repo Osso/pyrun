@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-from pyrun.jsonl import handle_line, main
+from pyrun.jsonl import handle_line, main, run_jsonl
 from pyrun.runtime import SessionStore, StreamingConsole
 
 
@@ -155,6 +155,22 @@ class JsonlProtocolTests(unittest.TestCase):
         self.assertEqual(result["type"], "completed")
         self.assertEqual(result["value"], {"cwd": "/repo", "model": "test/model"})
         self.assertEqual(handled, [])
+
+    def test_non_finite_floats_serialize_as_valid_json(self):
+        protocol = io.StringIO()
+        code = "{'nan': float('nan'), 'values': [float('inf'), -float('inf'), 1.5]}"
+
+        run_jsonl(
+            io.StringIO(json.dumps({"code": code}) + "\n"), protocol, io.StringIO()
+        )
+
+        line = protocol.getvalue().strip()
+        result = json.loads(
+            line, parse_constant=lambda token: self.fail(f"invalid JSON token {token}")
+        )
+        self.assertEqual(
+            result["value"], {"nan": "nan", "values": ["inf", "-inf", 1.5]}
+        )
 
     def test_undefined_name_error_has_error_prefix(self):
         result = self.handle(json.dumps({"code": "Path('note.txt')"}))

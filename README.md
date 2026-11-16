@@ -403,6 +403,12 @@ resolved path before process output begins and writes stdout incrementally while
 retaining the same text in the returned `CommandResult.stdout` when capture is
 enabled. `.spawn().wait()` keeps its completion-time file write behavior.
 
+`.run()` keeps at most 64 Mi characters of each stream in memory. Beyond that,
+the whole stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned
+text is the first 64 Mi characters plus a
+`[pyrun: stdout truncated to ... characters; full stdout: <path>]` line.
+A failed spill write raises the `OSError` after the command exits.
+
 ### tmux-backed command sessions
 
 Use `cli.command(...).tmux(name).spawn()` to run a command in a named tmux

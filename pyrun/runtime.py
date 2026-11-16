@@ -12,6 +12,7 @@ import glob as glob_module
 import io
 import itertools
 import json
+import locale
 import math
 import os
 import re
@@ -432,6 +433,55 @@ class AttrDict(dict):
             del self[name]
         except KeyError as exc:
             raise AttributeError(name) from exc
+
+
+TEXT_ENCODING = "utf-8" if sys.flags.utf8_mode else locale.getencoding()
+PIPE_READ_BYTES = 64 * 1024
+# In-memory limit per captured command stream. Beyond it the whole stream goes
+# to a file in /var/tmp; /tmp can be RAM-backed tmpfs.
+CAPTURE_LIMIT_CHARS = 64 * 1024 * 1024
+SPILL_DIR = Path("/var/tmp")
+
+
+class StreamCapture:
+    """Keep a command stream in memory up to CAPTURE_LIMIT_CHARS, then spill it whole to a file."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.head: list[str] = []
+        self.size = 0
+        self.spill_path: Path | None = None
+        self.error: OSError | None = None
+
+    def add(self, chunk: str) -> None:
+        self.size += len(chunk)
+        if self.spill_path is None and self.size <= CAPTURE_LIMIT_CHARS:
+            self.head.append(chunk)
+            return
+        if self.error is not None:
+            return
+        try:
+            if self.spill_path is None:
+                fd, path = tempfile.mkstemp(
+                    prefix=f"pyrun-{self.name}-", suffix=".log", dir=SPILL_DIR
+                )
+                os.close(fd)
+                self.spill_path = Path(path)
+                chunk = "".join(self.head) + chunk
+                self.head = [chunk[:CAPTURE_LIMIT_CHARS]]
+            with self.spill_path.open("a", encoding="utf-8") as spill:
+                spill.write(chunk)
+        except OSError as error:
+            self.error = error
+
+    def text(self) -> str:
+        head = "".join(self.head)
+        if self.spill_path is None:
+            return head
+        return (
+            f"{head}\n[pyrun: {self.name} truncated to {CAPTURE_LIMIT_CHARS} of {self.size} "
+            f"characters; full {self.name}: {self.spill_path}]\n"
+        )
 
 
 @dataclass
@@ -2195,35 +2245,41 @@ class CommandBuilder:
             self.output_path.parent.mkdir(parents=True, exist_ok=True)
             output_file = self.output_path.open("w")
 
+        stdout_capture = StreamCapture("stdout")
+        stderr_capture = StreamCapture("stderr")
         try:
             process = subprocess.Popen(
                 [self.program, *self.args],
                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
-                text=True,
                 cwd=self.working_dir or self.session.cwd,
                 env=self._subprocess_env(),
                 shell=False,
                 **command_process_options(),
             )
             if stdin is not None and process.stdin is not None:
-                process.stdin.write(stdin)
+                process.stdin.write(stdin.encode(TEXT_ENCODING))
                 process.stdin.close()
 
-            stdout_chunks: list[str] = []
-            stderr_chunks: list[str] = []
-
             def pump(
-                stream: io.TextIOBase | None,
-                sink: list[str],
+                stream: io.BufferedReader | None,
+                sink: StreamCapture,
                 output: io.TextIOWrapper | None = None,
             ) -> None:
                 if stream is None:
                     return
+                # Same decoding and newline translation as Popen(text=True).
+                decoder = io.IncrementalNewlineDecoder(
+                    codecs.getincrementaldecoder(TEXT_ENCODING)(), translate=True
+                )
                 try:
-                    for chunk in iter(lambda: stream.read(1), ""):
-                        sink.append(chunk)
+                    while True:
+                        data = os.read(stream.fileno(), PIPE_READ_BYTES)
+                        chunk = decoder.decode(data, final=not data)
+                        if not chunk and not data:
+                            break
+                        sink.add(chunk)
                         if output is not None:
                             try:
                                 output.write(chunk)
@@ -2238,14 +2294,14 @@ class CommandBuilder:
             if process.stdout is not None:
                 thread = threading.Thread(
                     target=pump,
-                    args=(process.stdout, stdout_chunks, output_file),
+                    args=(process.stdout, stdout_capture, output_file),
                     daemon=True,
                 )
                 thread.start()
                 threads.append(thread)
             if not merge_stderr and process.stderr is not None:
                 thread = threading.Thread(
-                    target=pump, args=(process.stderr, stderr_chunks), daemon=True
+                    target=pump, args=(process.stderr, stderr_capture), daemon=True
                 )
                 thread.start()
                 threads.append(thread)
@@ -2260,19 +2316,22 @@ class CommandBuilder:
                 raise subprocess.TimeoutExpired(
                     command,
                     exc.timeout,
-                    output="".join(stdout_chunks),
-                    stderr="" if merge_stderr else "".join(stderr_chunks),
+                    output=stdout_capture.text(),
+                    stderr="" if merge_stderr else stderr_capture.text(),
                 ) from exc
             for thread in threads:
                 thread.join()
             completed = subprocess.CompletedProcess(
                 args=command,
                 returncode=returncode,
-                stdout="".join(stdout_chunks),
-                stderr="" if merge_stderr else "".join(stderr_chunks),
+                stdout=stdout_capture.text(),
+                stderr="" if merge_stderr else stderr_capture.text(),
             )
         finally:
             pending_error = sys.exception()
+            for capture in (stdout_capture, stderr_capture):
+                if capture.error is not None and pending_error is None:
+                    output_errors.append(capture.error)
             if output_file is not None:
                 try:
                     output_file.close()

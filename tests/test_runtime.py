@@ -9,12 +9,15 @@ import sys
 import tempfile
 import threading
 import time
+import tracemalloc
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+from pyrun import runtime
 from pyrun.runtime import CommandBuilder, Session, SessionStore, Tools
 
 
@@ -1140,6 +1143,39 @@ d.cleanup()
             self.assertEqual(len(results), 1)
             self.assertEqual(results[0].stdout, "early\nlate\n")
             self.assertEqual(output_path.read_text(), "early\nlate\n")
+
+    def test_command_builder_capture_spills_output_beyond_limit_to_file(self):
+        limit = 1024 * 1024
+        line = "0123456789abcdef" * 4 + "\n"
+        lines = 20 * limit // len(line)
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(cwd=Path(tmp))
+            command = CommandBuilder(session, sys.executable)(
+                "-c",
+                f"import sys\nsys.stdout.write({line!r} * {lines})",
+            ).capture()
+            with (
+                mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", limit),
+                mock.patch.object(runtime, "SPILL_DIR", Path(tmp)),
+            ):
+                tracemalloc.start()
+                try:
+                    result = command.run()
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+
+            full = line * lines
+            spill_paths = list(Path(tmp).glob("pyrun-stdout-*.log"))
+            self.assertEqual(len(spill_paths), 1)
+            self.assertEqual(spill_paths[0].read_text(), full)
+            self.assertEqual(
+                result.stdout,
+                full[:limit]
+                + f"\n[pyrun: stdout truncated to {limit} of {len(full)} characters; "
+                f"full stdout: {spill_paths[0]}]\n",
+            )
+            self.assertLess(peak, 8 * limit)
 
     def test_command_builder_tee_remains_completion_only(self):
         with tempfile.TemporaryDirectory() as tmp:

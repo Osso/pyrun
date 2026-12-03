@@ -6,7 +6,6 @@ from pathlib import Path
 
 from pyrun import SessionStore
 
-
 GUARD_NAMES = (".git", "node_modules", "target", ".cache")
 
 

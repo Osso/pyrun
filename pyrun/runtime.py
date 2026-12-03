@@ -35,6 +35,8 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from .path_search import accelerate_path_searches
+
 
 def command_process_options() -> dict[str, Any]:
     if os.name == "posix":
@@ -3611,6 +3613,7 @@ def evaluate_python(code: str, globals_map: dict[str, Any]) -> Any:
 
 def evaluate_statements(code: str, globals_map: dict[str, Any]) -> Any:
     module = ast.parse(code, mode="exec")
+    accelerate_path_searches(module)
     if module.body and isinstance(module.body[-1], ast.Expr):
         return evaluate_exec_with_trailing_expr(module, globals_map)
     compiled = compile(module, "<pyrun>", "exec")

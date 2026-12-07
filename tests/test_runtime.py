@@ -1217,6 +1217,53 @@ d.cleanup()
             self.assertEqual(spill_paths[0].read_text(), "x" * 2048)
             self.assertIn(str(spill_paths[0]), result.stdout)
 
+    def test_command_builder_capture_preserves_old_in_use_spill_when_spilling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            in_use_path = tmp_path / "pyrun-stdout-in-use.log"
+            in_use_path.write_text("in use\n")
+            old_time = time.time() - 2 * 3600
+            os.utime(in_use_path, (old_time, old_time))
+
+            in_use = runtime.StreamCapture("stdout")
+            try:
+                with (
+                    mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", 8),
+                    mock.patch.object(runtime, "SPILL_DIR", tmp_path),
+                ):
+                    in_use.add("x" * 9)
+                self.assertIsNotNone(in_use.spill_path)
+                assert in_use.spill_path is not None
+                in_use_path = in_use.spill_path
+                moved_path = tmp_path / "pyrun-stdout-in-use.log"
+                in_use_path.replace(moved_path)
+                in_use.spill_path = moved_path
+                os.utime(moved_path, (old_time, old_time))
+
+                session = Session(cwd=tmp_path)
+                command = CommandBuilder(session, sys.executable)(
+                    "-c",
+                    "import sys\nsys.stdout.write('y' * 2048)",
+                ).capture()
+                with (
+                    mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", 1024),
+                    mock.patch.object(runtime, "SPILL_DIR", tmp_path),
+                ):
+                    result = command.run()
+                    in_use.add("z")
+            finally:
+                in_use.close()
+
+            self.assertTrue(moved_path.exists())
+            self.assertEqual(moved_path.read_text(), "x" * 9 + "z")
+            self.assertIn("y" * 1024, result.stdout)
+            self.assertTrue(
+                any(
+                    path != moved_path
+                    for path in tmp_path.glob("pyrun-stdout-*.log")
+                )
+            )
+
     def test_command_builder_tee_remains_completion_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(cwd=Path(tmp))

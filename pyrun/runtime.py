@@ -453,7 +453,13 @@ def prune_stale_spills(directory: Path, now: float) -> None:
         for path in directory.glob(pattern):
             try:
                 stat = path.stat()
-                if stat.st_uid == uid and stat.st_mtime < cutoff:
+                if stat.st_uid != uid or stat.st_mtime >= cutoff:
+                    continue
+                with path.open("a+") as candidate:
+                    try:
+                        fcntl.flock(candidate.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        continue
                     path.unlink()
             except OSError:
                 continue
@@ -467,6 +473,7 @@ class StreamCapture:
         self.head: list[str] = []
         self.size = 0
         self.spill_path: Path | None = None
+        self.spill_file: io.TextIOWrapper | None = None
         self.error: OSError | None = None
 
     def add(self, chunk: str) -> None:
@@ -482,14 +489,30 @@ class StreamCapture:
                 fd, path = tempfile.mkstemp(
                     prefix=f"pyrun-{self.name}-", suffix=".log", dir=SPILL_DIR
                 )
-                os.close(fd)
+                spill_file = os.fdopen(fd, "a+", encoding="utf-8")
+                try:
+                    fcntl.flock(spill_file.fileno(), fcntl.LOCK_EX)
+                except OSError:
+                    spill_file.close()
+                    raise
+                self.spill_file = spill_file
                 self.spill_path = Path(path)
                 chunk = "".join(self.head) + chunk
                 self.head = [chunk[:CAPTURE_LIMIT_CHARS]]
-            with self.spill_path.open("a", encoding="utf-8") as spill:
-                spill.write(chunk)
+            assert self.spill_file is not None
+            self.spill_file.write(chunk)
+            self.spill_file.flush()
         except OSError as error:
             self.error = error
+
+    def close(self) -> None:
+        if self.spill_file is not None:
+            spill_file = self.spill_file
+            self.spill_file = None
+            try:
+                fcntl.flock(spill_file.fileno(), fcntl.LOCK_UN)
+            finally:
+                spill_file.close()
 
     def text(self) -> str:
         head = "".join(self.head)
@@ -2349,6 +2372,7 @@ class CommandBuilder:
             for capture in (stdout_capture, stderr_capture):
                 if capture.error is not None and pending_error is None:
                     output_errors.append(capture.error)
+                capture.close()
             if output_file is not None:
                 try:
                     output_file.close()

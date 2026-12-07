@@ -2881,10 +2881,15 @@ class TmuxCommandCoordinator:
                 check=False,
             ).stdout.strip()
             current_name = current.stdout.strip()
-            if not shell:
-                shell = self._pane_shell_name(pane_id)
-                if not shell:
-                    return False
+            if not shell or shell.startswith("tmux"):
+                if current_name == "tmux":
+                    time.sleep(0.05)
+                    continue
+                resolved = self._pane_shell_name(pane_id)
+                if not resolved or resolved.startswith("tmux"):
+                    time.sleep(0.05)
+                    continue
+                shell = resolved
                 subprocess.run(
                     ["tmux", "set-option", "-t", self.session_name, "@pyrun_shell", shell],
                     capture_output=True,

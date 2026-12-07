@@ -1843,6 +1843,70 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
 
         self.assertEqual(value["tmux"], "groundcover-auth")
 
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is required")
+    def test_command_builder_tmux_ignores_pre_exec_pane_shell_name(self):
+        session_name = f"pyrun-test-{os.getpid()}-preexec"
+        probe_calls = []
+
+        def fake_pane_shell_name(self_, pane_id):
+            # First probe lands before exec: tmux server child.
+            # Afterwards the pane has exec'd its real shell.
+            probe_calls.append(pane_id)
+            if len(probe_calls) == 1:
+                return "tmux: server"
+            # Real shell name must match pane_current_command (zsh here).
+            # Resolve it from the live pane once it has exec'd.
+            live = subprocess.run(
+                ["tmux", "display-message", "-p", "-t", pane_id, "#{pane_pid}"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            if live.isdigit():
+                try:
+                    return Path(f"/proc/{live}/comm").read_text().strip()
+                except OSError:
+                    pass
+            return "zsh"
+
+        original = runtime.TmuxCommandCoordinator._pane_shell_name
+        # Ensure a fresh session so @pyrun_shell starts unset.
+        subprocess.run(
+            ["tmux", "kill-session", "-t", session_name],
+            capture_output=True,
+            check=False,
+        )
+        try:
+            with mock.patch.object(
+                runtime.TmuxCommandCoordinator, "_pane_shell_name", fake_pane_shell_name
+            ):
+                handle = (
+                    CommandBuilder(Session(), sys.executable)(
+                        "-c", "print('preexec-ok')"
+                    )
+                    .tmux(session_name)
+                    .spawn()
+                )
+                result = handle.wait(timeout=10)
+            self.assertEqual(result.exit_code, 0)
+            self.assertEqual(result.stdout, "preexec-ok\n")
+            stored = subprocess.run(
+                ["tmux", "show-option", "-qv", "-t", session_name, "@pyrun_shell"],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            self.assertTrue(probe_calls, "_pane_shell_name was never probed")
+            self.assertNotEqual(stored, "tmux: server")
+            self.assertNotEqual(stored, "tmux")
+            self.assertTrue(stored)
+        finally:
+            subprocess.run(
+                ["tmux", "kill-session", "-t", session_name],
+                capture_output=True,
+                check=False,
+            )
+
     def test_command_builder_output_applies_to_spawn_wait(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(cwd=Path(tmp))

@@ -1177,6 +1177,46 @@ d.cleanup()
             )
             self.assertLess(peak, 8 * limit)
 
+    def test_command_builder_capture_prunes_stale_spills_when_spilling(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            old_time = time.time() - 2 * 3600
+            old_spill = tmp_path / "pyrun-stdout-old.log"
+            old_spill.write_text("old stdout\n")
+            os.utime(old_spill, (old_time, old_time))
+            old_stderr_spill = tmp_path / "pyrun-stderr-old.log"
+            old_stderr_spill.write_text("old stderr\n")
+            os.utime(old_stderr_spill, (old_time, old_time))
+            fresh_spill = tmp_path / "pyrun-stdout-fresh.log"
+            fresh_spill.write_text("fresh\n")
+            unrelated = tmp_path / "other.log"
+            unrelated.write_text("unrelated\n")
+            os.utime(unrelated, (old_time, old_time))
+
+            session = Session(cwd=tmp_path)
+            command = CommandBuilder(session, sys.executable)(
+                "-c",
+                "import sys\nsys.stdout.write('x' * 2048)",
+            ).capture()
+            with (
+                mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", 1024),
+                mock.patch.object(runtime, "SPILL_DIR", tmp_path),
+            ):
+                result = command.run()
+
+            self.assertFalse(old_spill.exists())
+            self.assertFalse(old_stderr_spill.exists())
+            self.assertTrue(fresh_spill.exists())
+            self.assertTrue(unrelated.exists())
+            spill_paths = [
+                path
+                for path in tmp_path.glob("pyrun-stdout-*.log")
+                if path != fresh_spill
+            ]
+            self.assertEqual(len(spill_paths), 1)
+            self.assertEqual(spill_paths[0].read_text(), "x" * 2048)
+            self.assertIn(str(spill_paths[0]), result.stdout)
+
     def test_command_builder_tee_remains_completion_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(cwd=Path(tmp))

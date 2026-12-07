@@ -443,6 +443,20 @@ PIPE_READ_BYTES = 64 * 1024
 # to a file in /var/tmp; /tmp can be RAM-backed tmpfs.
 CAPTURE_LIMIT_CHARS = 64 * 1024 * 1024
 SPILL_DIR = Path("/var/tmp")
+SPILL_RETENTION_SECONDS = 3600
+
+
+def prune_stale_spills(directory: Path, now: float) -> None:
+    cutoff = now - SPILL_RETENTION_SECONDS
+    uid = os.getuid()
+    for pattern in ("pyrun-stdout-*.log", "pyrun-stderr-*.log"):
+        for path in directory.glob(pattern):
+            try:
+                stat = path.stat()
+                if stat.st_uid == uid and stat.st_mtime < cutoff:
+                    path.unlink()
+            except OSError:
+                continue
 
 
 class StreamCapture:
@@ -464,6 +478,7 @@ class StreamCapture:
             return
         try:
             if self.spill_path is None:
+                prune_stale_spills(SPILL_DIR, time.time())
                 fd, path = tempfile.mkstemp(
                     prefix=f"pyrun-{self.name}-", suffix=".log", dir=SPILL_DIR
                 )

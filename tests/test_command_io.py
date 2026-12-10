@@ -30,7 +30,7 @@ def tracked_popen(*args, **kwargs):
     process = real_popen(*args, **kwargs)
     Path({str(pid_path)!r}).write_text(str(process.pid))
     return process
-with patch("pyrun.runtime.subprocess.Popen", side_effect=tracked_popen):
+with patch("pyrun.commands.subprocess.Popen", side_effect=tracked_popen):
 '''
             worker = subprocess.Popen(
                 [sys.executable, "-c", textwrap.dedent(prelude) + textwrap.indent(textwrap.dedent(source), "    ")],

@@ -53,6 +53,25 @@ def fast_basename(entry: str, original: ast.Attribute) -> ast.expr:
 
 
 def optimize_guarded_loop(loop: ast.stmt, base: str) -> None:
+    parts = guarded_rglob_loop_parts(loop, base)
+    if parts is None:
+        return
+    entry, check, excluded, wanted = parts
+    if not is_entry_is_dir_call(check, entry):
+        return
+    excluded_name = basename_member(excluded, entry, lower=False)
+    wanted_name = basename_member(wanted, entry, lower=True)
+    if excluded_name is None or wanted_name is None:
+        return
+    excluded.left = fast_basename(entry, excluded_name)
+    wanted.left.func.value = fast_basename(entry, wanted_name)
+
+
+def guarded_rglob_loop_parts(
+    loop: ast.stmt, base: str
+) -> tuple[str, ast.expr, ast.expr, ast.expr] | None:
+    """Match `for entry in base.rglob("*")` guarded by `if check and excluded: continue`
+    then `if wanted:`; return (entry, check, excluded, wanted)."""
     match loop:
         case ast.For(
             target=ast.Name(id=entry),
@@ -70,24 +89,19 @@ def optimize_guarded_loop(loop: ast.stmt, base: str) -> None:
                 ast.If(test=wanted),
             ],
         ) if root == base:
-            pass
-        case _:
-            return
+            return entry, check, excluded, wanted
+    return None
+
+
+def is_entry_is_dir_call(check: ast.expr, entry: str) -> bool:
     match check:
         case ast.Call(
             func=ast.Attribute(value=ast.Name(id=name), attr="is_dir"),
             args=[],
             keywords=[],
-        ) if name == entry:
-            pass
-        case _:
-            return
-    excluded_name = basename_member(excluded, entry, lower=False)
-    wanted_name = basename_member(wanted, entry, lower=True)
-    if excluded_name is None or wanted_name is None:
-        return
-    excluded.left = fast_basename(entry, excluded_name)
-    wanted.left.func.value = fast_basename(entry, wanted_name)
+        ):
+            return name == entry
+    return False
 
 
 def accelerate_path_searches(module: ast.Module) -> None:

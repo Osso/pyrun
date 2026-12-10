@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import dataclass
 from typing import Any, TextIO
 
 from .runtime import SessionStore, to_json_value
@@ -54,6 +55,22 @@ def run_jsonl(stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
     return 0
 
 
+class InvalidRequest(Exception):
+    def __init__(self, executed: str, message: str) -> None:
+        super().__init__(message)
+        self.executed = executed
+        self.message = message
+
+
+@dataclass(frozen=True)
+class EvaluationRequest:
+    code: str
+    session_id: str
+    pi: Any
+    pi_bridge: bool
+    stream_console: bool
+
+
 def handle_line(
     store: SessionStore,
     line: str,
@@ -62,62 +79,60 @@ def handle_line(
     stdout: TextIO | None = None,
 ) -> dict[str, Any]:
     try:
-        request = json.loads(line)
-    except json.JSONDecodeError as exc:
+        request = parse_request(line)
+    except InvalidRequest as exc:
         return {
             "type": "error",
-            "executed": "",
-            "error": f"line {line_number}: invalid JSON: {exc}",
-        }
-    if not isinstance(request, dict):
-        return {
-            "type": "error",
-            "executed": "",
-            "error": f"line {line_number}: request must be an object",
-        }
-    code = request.get("code")
-    if not isinstance(code, str):
-        return {
-            "type": "error",
-            "executed": "",
-            "error": f"line {line_number}: code must be a string",
-        }
-    session_id = request.get("session_id", "default")
-    if not isinstance(session_id, str):
-        return {
-            "type": "error",
-            "executed": code,
-            "error": f"line {line_number}: session_id must be a string",
-        }
-    pi_bridge = request.get("pi_bridge", False)
-    if not isinstance(pi_bridge, bool):
-        return {
-            "type": "error",
-            "executed": code,
-            "error": f"line {line_number}: pi_bridge must be a boolean",
-        }
-    stream_console = request.get("stream_console", False)
-    if not isinstance(stream_console, bool):
-        return {
-            "type": "error",
-            "executed": code,
-            "error": f"line {line_number}: stream_console must be a boolean",
+            "executed": exc.executed,
+            "error": f"line {line_number}: {exc.message}",
         }
     try:
         return to_json_value(
             store.evaluate(
-                code,
-                session_id=session_id,
-                pi=request.get("pi"),
-                pi_bridge=pi_bridge,
+                request.code,
+                session_id=request.session_id,
+                pi=request.pi,
+                pi_bridge=request.pi_bridge,
                 pi_request_handler=create_pi_request_handler(stdin, stdout)
-                if pi_bridge
+                if request.pi_bridge
                 else None,
-                console_writer=create_console_writer(stdout) if stream_console else None,
+                console_writer=create_console_writer(stdout)
+                if request.stream_console
+                else None,
             )
         )
     except Exception as exc:  # noqa: BLE001 - protocol errors are returned to JSONL caller.
-        return {"type": "error", "executed": code, "error": str(exc)}
+        return {"type": "error", "executed": request.code, "error": str(exc)}
+
+
+def parse_request(line: str) -> EvaluationRequest:
+    try:
+        request = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise InvalidRequest("", f"invalid JSON: {exc}") from exc
+    if not isinstance(request, dict):
+        raise InvalidRequest("", "request must be an object")
+    code = request.get("code")
+    if not isinstance(code, str):
+        raise InvalidRequest("", "code must be a string")
+    return EvaluationRequest(
+        code=code,
+        session_id=request_option(request, code, "session_id", "default"),
+        pi=request.get("pi"),
+        pi_bridge=request_option(request, code, "pi_bridge", False),
+        stream_console=request_option(request, code, "stream_console", False),
+    )
+
+
+OPTION_TYPE_NAMES = {str: "a string", bool: "a boolean"}
+
+
+def request_option(request: dict[str, Any], code: str, name: str, default: Any) -> Any:
+    """Read an optional request field that must have the same type as its default."""
+    value = request.get(name, default)
+    if not isinstance(value, type(default)):
+        raise InvalidRequest(code, f"{name} must be {OPTION_TYPE_NAMES[type(default)]}")
+    return value
 
 
 def create_console_writer(stdout: TextIO | None):

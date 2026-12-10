@@ -524,6 +524,163 @@ class StreamCapture:
         )
 
 
+def open_command_output_file(path: Path | None) -> io.TextIOWrapper | None:
+    if path is None:
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path.open("w")
+
+
+def remaining_seconds(deadline: float | None) -> float | None:
+    return None if deadline is None else max(0, deadline - time.monotonic())
+
+
+def start_daemon_thread(target: Any, args: tuple[Any, ...] = ()) -> threading.Thread:
+    thread = threading.Thread(target=target, args=args, daemon=True)
+    thread.start()
+    return thread
+
+
+def feed_command_stdin(
+    pipe: io.BufferedWriter, stdin: str, input_errors: list[Exception]
+) -> None:
+    try:
+        try:
+            pipe.write(stdin.encode(TEXT_ENCODING))
+        finally:
+            pipe.close()
+    except BrokenPipeError:
+        # A command may finish without consuming all its input.
+        pass
+    except Exception as error:
+        input_errors.append(error)
+
+
+def pump_command_stream(
+    stream: io.BufferedReader | None,
+    sink: StreamCapture,
+    output: io.TextIOWrapper | None,
+    output_errors: list[OSError],
+) -> None:
+    if stream is None:
+        return
+    # Same decoding and newline translation as Popen(text=True).
+    decoder = io.IncrementalNewlineDecoder(
+        codecs.getincrementaldecoder(TEXT_ENCODING)(), translate=True
+    )
+    try:
+        while True:
+            data = os.read(stream.fileno(), PIPE_READ_BYTES)
+            chunk = decoder.decode(data, final=not data)
+            if not chunk and not data:
+                break
+            sink.add(chunk)
+            output = copy_chunk_to_output(chunk, output, output_errors)
+    finally:
+        stream.close()
+
+
+def copy_chunk_to_output(
+    chunk: str, output: io.TextIOWrapper | None, output_errors: list[OSError]
+) -> io.TextIOWrapper | None:
+    """Write chunk to output; return None once output has failed so later chunks skip it."""
+    if output is None:
+        return None
+    try:
+        output.write(chunk)
+        output.flush()
+    except OSError as error:
+        output_errors.append(error)
+        return None
+    return output
+
+
+def join_io_threads_before_deadline(
+    threads: list[threading.Thread],
+    deadline: float | None,
+    command: list[str],
+    timeout: float | None,
+) -> None:
+    # The deadline also covers pipe I/O: descendants may retain
+    # inherited pipes even after the direct child has exited.
+    for thread in threads:
+        thread.join(timeout=remaining_seconds(deadline))
+        if thread.is_alive():
+            raise subprocess.TimeoutExpired(command, timeout)
+
+
+class CommandStreamIO:
+    """Pipe threads, stream captures and optional output file for one streaming command run."""
+
+    def __init__(self, output_path: Path | None, merge_stderr: bool) -> None:
+        self.merge_stderr = merge_stderr
+        self.output_errors: list[OSError] = []
+        self.input_errors: list[Exception] = []
+        self.output_file = open_command_output_file(output_path)
+        self.stdout = StreamCapture("stdout")
+        self.stderr = StreamCapture("stderr")
+        self.threads: list[threading.Thread] = []
+
+    def start(self, process: subprocess.Popen[bytes], stdin: str | None) -> None:
+        if process.stdout is not None:
+            self._start(
+                pump_command_stream,
+                (process.stdout, self.stdout, self.output_file, self.output_errors),
+            )
+        if not self.merge_stderr and process.stderr is not None:
+            self._start(
+                pump_command_stream,
+                (process.stderr, self.stderr, None, self.output_errors),
+            )
+        if stdin is not None and process.stdin is not None:
+            self._start(feed_command_stdin, (process.stdin, stdin, self.input_errors))
+
+    def _start(self, target: Any, args: tuple[Any, ...]) -> None:
+        self.threads.append(start_daemon_thread(target, args))
+
+    def wait(
+        self,
+        process: subprocess.Popen[bytes],
+        command: list[str],
+        timeout: float | None,
+        deadline: float | None,
+    ) -> int:
+        try:
+            returncode = process.wait(timeout=remaining_seconds(deadline))
+            join_io_threads_before_deadline(self.threads, deadline, command, timeout)
+        except BaseException as exc:
+            kill_command_process_group(process)
+            process.wait()
+            for thread in self.threads:
+                thread.join()
+            if isinstance(exc, subprocess.TimeoutExpired):
+                raise subprocess.TimeoutExpired(
+                    command,
+                    timeout,
+                    output=self.stdout.text(),
+                    stderr=self.stderr_text(),
+                ) from exc
+            raise
+        return returncode
+
+    def stderr_text(self) -> str:
+        return "" if self.merge_stderr else self.stderr.text()
+
+    def close(self, pending_error: BaseException | None) -> OSError | None:
+        """Close captures and output file; return the first output error to report."""
+        for capture in (self.stdout, self.stderr):
+            if capture.error is not None and pending_error is None:
+                self.output_errors.append(capture.error)
+            capture.close()
+        if self.output_file is not None:
+            try:
+                self.output_file.close()
+            except OSError as error:
+                if pending_error is None:
+                    self.output_errors.append(error)
+        return self.output_errors[0] if self.output_errors else None
+
+
 @dataclass
 class CommandResult:
     stdout: str
@@ -2279,14 +2436,7 @@ class CommandBuilder:
     def _run_streaming(
         self, stdin: str | None, merge_stderr: bool, timeout: float | None = None
     ) -> tuple[subprocess.CompletedProcess[str], OSError | None]:
-        output_file: io.TextIOWrapper | None = None
-        output_errors: list[OSError] = []
-        if self.output_path is not None:
-            self.output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_file = self.output_path.open("w")
-
-        stdout_capture = StreamCapture("stdout")
-        stderr_capture = StreamCapture("stderr")
+        streams = CommandStreamIO(self.output_path, merge_stderr)
         try:
             process = subprocess.Popen(
                 [self.program, *self.args],
@@ -2299,115 +2449,20 @@ class CommandBuilder:
                 **command_process_options(),
             )
             deadline = None if timeout is None else time.monotonic() + timeout
-
-            def remaining() -> float | None:
-                return None if deadline is None else max(0, deadline - time.monotonic())
-
-            input_errors: list[Exception] = []
-
-            def feed_stdin() -> None:
-                assert process.stdin is not None
-                try:
-                    try:
-                        process.stdin.write(stdin.encode(TEXT_ENCODING))
-                    finally:
-                        process.stdin.close()
-                except BrokenPipeError:
-                    # A command may finish without consuming all its input.
-                    pass
-                except Exception as error:
-                    input_errors.append(error)
-
-            def pump(
-                stream: io.BufferedReader | None,
-                sink: StreamCapture,
-                output: io.TextIOWrapper | None = None,
-            ) -> None:
-                if stream is None:
-                    return
-                # Same decoding and newline translation as Popen(text=True).
-                decoder = io.IncrementalNewlineDecoder(
-                    codecs.getincrementaldecoder(TEXT_ENCODING)(), translate=True
-                )
-                try:
-                    while True:
-                        data = os.read(stream.fileno(), PIPE_READ_BYTES)
-                        chunk = decoder.decode(data, final=not data)
-                        if not chunk and not data:
-                            break
-                        sink.add(chunk)
-                        if output is not None:
-                            try:
-                                output.write(chunk)
-                                output.flush()
-                            except OSError as error:
-                                output_errors.append(error)
-                                output = None
-                finally:
-                    stream.close()
-
-            threads: list[threading.Thread] = []
-            if process.stdout is not None:
-                thread = threading.Thread(
-                    target=pump,
-                    args=(process.stdout, stdout_capture, output_file),
-                    daemon=True,
-                )
-                thread.start()
-                threads.append(thread)
-            if not merge_stderr and process.stderr is not None:
-                thread = threading.Thread(
-                    target=pump, args=(process.stderr, stderr_capture), daemon=True
-                )
-                thread.start()
-                threads.append(thread)
-            if stdin is not None and process.stdin is not None:
-                thread = threading.Thread(target=feed_stdin, daemon=True)
-                thread.start()
-                threads.append(thread)
+            streams.start(process, stdin)
             command = [self.program, *self.args]
-            try:
-                returncode = process.wait(timeout=remaining())
-                # The deadline also covers pipe I/O: descendants may retain
-                # inherited pipes even after the direct child has exited.
-                for thread in threads:
-                    thread.join(timeout=remaining())
-                    if thread.is_alive():
-                        raise subprocess.TimeoutExpired(command, timeout)
-            except BaseException as exc:
-                kill_command_process_group(process)
-                process.wait()
-                for thread in threads:
-                    thread.join()
-                if isinstance(exc, subprocess.TimeoutExpired):
-                    raise subprocess.TimeoutExpired(
-                        command,
-                        timeout,
-                        output=stdout_capture.text(),
-                        stderr="" if merge_stderr else stderr_capture.text(),
-                    ) from exc
-                raise
-            if input_errors:
-                raise input_errors[0]
+            returncode = streams.wait(process, command, timeout, deadline)
+            if streams.input_errors:
+                raise streams.input_errors[0]
             completed = subprocess.CompletedProcess(
                 args=command,
                 returncode=returncode,
-                stdout=stdout_capture.text(),
-                stderr="" if merge_stderr else stderr_capture.text(),
+                stdout=streams.stdout.text(),
+                stderr=streams.stderr_text(),
             )
         finally:
-            pending_error = sys.exception()
-            for capture in (stdout_capture, stderr_capture):
-                if capture.error is not None and pending_error is None:
-                    output_errors.append(capture.error)
-                capture.close()
-            if output_file is not None:
-                try:
-                    output_file.close()
-                except OSError as error:
-                    if pending_error is None:
-                        output_errors.append(error)
-        return completed, output_errors[0] if output_errors else None
+            output_error = streams.close(sys.exception())
+        return completed, output_error
 
     def _run_forwarded(
         self, stdin: str | None, timeout: float | None = None
@@ -2563,17 +2618,7 @@ class TmuxProcessHandle:
     def _complete(self, exit_code: int) -> None:
         if self._done.is_set():
             return
-        stdout = ""
-        errors: list[str] = []
-        try:
-            stdout = self.coordinator.capture_output(self, final=True)
-        except Exception as exc:
-            errors.append(f"failed to read command output: {exc}")
-        if self.output_path is not None:
-            try:
-                write_text_file(self.output_path, stdout)
-            except Exception as exc:
-                errors.append(f"failed to write command output: {exc}")
+        stdout, errors = self._collect_final_output()
         with self._state_lock:
             self._result = CommandResult(
                 stdout=stdout,
@@ -2595,6 +2640,21 @@ class TmuxProcessHandle:
             capture_output=True,
             check=False,
         )
+
+    def _collect_final_output(self) -> tuple[str, list[str]]:
+        """Read the remaining pane output and copy it to output_path; return it with any errors."""
+        stdout = ""
+        errors: list[str] = []
+        try:
+            stdout = self.coordinator.capture_output(self, final=True)
+        except Exception as exc:
+            errors.append(f"failed to read command output: {exc}")
+        if self.output_path is not None:
+            try:
+                write_text_file(self.output_path, stdout)
+            except Exception as exc:
+                errors.append(f"failed to write command output: {exc}")
+        return stdout, errors
 
 
 class TmuxCommandCoordinator:
@@ -2670,12 +2730,7 @@ class TmuxCommandCoordinator:
             handle._complete(-9)
 
     def _ensure_session(self) -> None:
-        exists = subprocess.run(
-            ["tmux", "has-session", "-t", self.session_name],
-            capture_output=True,
-            check=False,
-        )
-        if exists.returncode == 0:
+        if self._session_exists():
             return
         created = subprocess.run(
             ["tmux", "new-session", "-d", "-s", self.session_name],
@@ -2683,39 +2738,31 @@ class TmuxCommandCoordinator:
             text=True,
             check=False,
         )
-        if created.returncode != 0:
-            raced = subprocess.run(
+        if created.returncode != 0 and not self._session_exists():
+            raise RuntimeError(created.stderr.strip() or "failed to create tmux session")
+
+    def _session_exists(self) -> bool:
+        return (
+            subprocess.run(
                 ["tmux", "has-session", "-t", self.session_name],
                 capture_output=True,
                 check=False,
-            )
-            if raced.returncode != 0:
-                raise RuntimeError(
-                    created.stderr.strip() or "failed to create tmux session"
-                )
+            ).returncode
+            == 0
+        )
 
-    def _resolve_pane(self) -> str:
-        stored = subprocess.run(
-            [
-                "tmux",
-                "show-option",
-                "-qv",
-                "-t",
-                self.session_name,
-                "@pyrun_pane",
-            ],
+    def _show_option(self, option: str) -> str:
+        return subprocess.run(
+            ["tmux", "show-option", "-qv", "-t", self.session_name, option],
             capture_output=True,
             text=True,
             check=False,
         ).stdout.strip()
-        if stored:
-            valid = subprocess.run(
-                ["tmux", "display-message", "-p", "-t", stored, "#{pane_id}"],
-                capture_output=True,
-                check=False,
-            )
-            if valid.returncode == 0:
-                return stored
+
+    def _resolve_pane(self) -> str:
+        stored = self._show_option("@pyrun_pane")
+        if stored and pane_exists(stored):
+            return stored
         panes = subprocess.run(
             ["tmux", "list-panes", "-t", self.session_name, "-F", "#{pane_id}"],
             capture_output=True,
@@ -2770,69 +2817,7 @@ class TmuxCommandCoordinator:
             self._pane_id = pane_id
             if not self._wait_for_shell_idle(handle, pane_id):
                 return -9 if handle._done.is_set() else 127
-            handle.capture_path.parent.mkdir(parents=True, exist_ok=True)
-            handle.capture_path.write_text("")
-            pipe_command = f"cat >> {shlex.quote(str(handle.capture_path))}"
-            subprocess.run(
-                ["tmux", "pipe-pane", "-t", pane_id, pipe_command], check=True
-            )
-            waiter = subprocess.Popen(
-                ["tmux", "wait-for", handle.token],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            self._active_waiter = waiter
-            command = build_tmux_shell_command(handle)
-            sent = subprocess.run(
-                ["tmux", "send-keys", "-t", pane_id, "-l", command],
-                capture_output=True,
-                check=False,
-            )
-            if sent.returncode == 0:
-                sent = subprocess.run(
-                    ["tmux", "send-keys", "-t", pane_id, "Enter"],
-                    capture_output=True,
-                    check=False,
-                )
-            if sent.returncode != 0:
-                waiter.kill()
-                waiter.wait()
-                return 127
-            while waiter.poll() is None:
-                if handle._done.is_set():
-                    waiter.kill()
-                    waiter.wait()
-                    return handle._result.exit_code if handle._result is not None else -9
-                session_exists = subprocess.run(
-                    ["tmux", "has-session", "-t", self.session_name],
-                    capture_output=True,
-                    check=False,
-                )
-                if session_exists.returncode != 0:
-                    waiter.kill()
-                    waiter.wait()
-                    return 127
-                time.sleep(0.05)
-            self._wait_for_capture_done(handle)
-            if handle._done.is_set() and handle._result is not None:
-                return handle._result.exit_code
-            status = subprocess.run(
-                [
-                    "tmux",
-                    "show-option",
-                    "-qv",
-                    "-t",
-                    self.session_name,
-                    f"@pyrun_status_{handle.marker}",
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            try:
-                return int(status.stdout.strip())
-            except ValueError:
-                return 127
+            return self._run_in_pane(handle, pane_id)
         finally:
             if pane_id is not None:
                 subprocess.run(
@@ -2842,6 +2827,42 @@ class TmuxCommandCoordinator:
                 )
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
             lock.close()
+
+    def _run_in_pane(self, handle: TmuxProcessHandle, pane_id: str) -> int:
+        start_pane_capture(handle, pane_id)
+        waiter = subprocess.Popen(
+            ["tmux", "wait-for", handle.token],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        self._active_waiter = waiter
+        if not send_pane_command(pane_id, build_tmux_shell_command(handle)):
+            stop_process(waiter)
+            return 127
+        interrupted_exit_code = self._wait_for_command_signal(handle, waiter)
+        if interrupted_exit_code is not None:
+            return interrupted_exit_code
+        self._wait_for_capture_done(handle)
+        if handle._done.is_set() and handle._result is not None:
+            return handle._result.exit_code
+        try:
+            return int(self._show_option(f"@pyrun_status_{handle.marker}"))
+        except ValueError:
+            return 127
+
+    def _wait_for_command_signal(
+        self, handle: TmuxProcessHandle, waiter: subprocess.Popen[bytes]
+    ) -> int | None:
+        """Wait for the command's tmux signal; return an exit code if the wait was cut short."""
+        while waiter.poll() is None:
+            if handle._done.is_set():
+                stop_process(waiter)
+                return handle._result.exit_code if handle._result is not None else -9
+            if not self._session_exists():
+                stop_process(waiter)
+                return 127
+            time.sleep(0.05)
+        return None
 
     def _acquire_lock(self, handle: TmuxProcessHandle) -> io.TextIOWrapper | None:
         lock_path = Path(tempfile.gettempdir()) / "pyrun-tmux" / f"{self.session_name}.lock"
@@ -2868,44 +2889,42 @@ class TmuxCommandCoordinator:
             )
             if current.returncode != 0:
                 return False
-            active = subprocess.run(
-                ["tmux", "show-option", "-qv", "-t", self.session_name, "@pyrun_active"],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout.strip()
-            shell = subprocess.run(
-                ["tmux", "show-option", "-qv", "-t", self.session_name, "@pyrun_shell"],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout.strip()
-            current_name = current.stdout.strip()
-            if not shell or shell.startswith("tmux"):
-                if current_name == "tmux":
-                    time.sleep(0.05)
-                    continue
-                resolved = self._pane_shell_name(pane_id)
-                if not resolved or resolved.startswith("tmux"):
-                    time.sleep(0.05)
-                    continue
-                shell = resolved
-                subprocess.run(
-                    ["tmux", "set-option", "-t", self.session_name, "@pyrun_shell", shell],
-                    capture_output=True,
-                    check=False,
-                )
-            if active and current_name == shell:
-                subprocess.run(
-                    ["tmux", "set-option", "-u", "-t", self.session_name, "@pyrun_active"],
-                    capture_output=True,
-                    check=False,
-                )
-                active = ""
-            if not active and current_name == shell:
+            if self._shell_is_idle(pane_id, current.stdout.strip()):
                 return True
             time.sleep(0.05)
         return False
+
+    def _shell_is_idle(self, pane_id: str, current_name: str) -> bool:
+        """True when the pane runs its login shell; clears a stale @pyrun_active marker."""
+        active = self._show_option("@pyrun_active")
+        shell = self._show_option("@pyrun_shell")
+        if not shell or shell.startswith("tmux"):
+            shell = self._learn_shell_name(pane_id, current_name)
+            if not shell:
+                return False
+        if current_name != shell:
+            return False
+        if active:
+            subprocess.run(
+                ["tmux", "set-option", "-u", "-t", self.session_name, "@pyrun_active"],
+                capture_output=True,
+                check=False,
+            )
+        return True
+
+    def _learn_shell_name(self, pane_id: str, current_name: str) -> str:
+        """Store the pane's shell name in @pyrun_shell; return "" while it is not known yet."""
+        if current_name == "tmux":
+            return ""
+        resolved = self._pane_shell_name(pane_id)
+        if not resolved or resolved.startswith("tmux"):
+            return ""
+        subprocess.run(
+            ["tmux", "set-option", "-t", self.session_name, "@pyrun_shell", resolved],
+            capture_output=True,
+            check=False,
+        )
+        return resolved
 
     def _pane_shell_name(self, pane_id: str) -> str:
         pane_pid = subprocess.run(
@@ -2936,30 +2955,77 @@ class TmuxCommandCoordinator:
             time.sleep(0.01)
 
 
+def pane_exists(pane_id: str) -> bool:
+    return (
+        subprocess.run(
+            ["tmux", "display-message", "-p", "-t", pane_id, "#{pane_id}"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    )
+
+
+def start_pane_capture(handle: TmuxProcessHandle, pane_id: str) -> None:
+    handle.capture_path.parent.mkdir(parents=True, exist_ok=True)
+    handle.capture_path.write_text("")
+    pipe_command = f"cat >> {shlex.quote(str(handle.capture_path))}"
+    subprocess.run(["tmux", "pipe-pane", "-t", pane_id, pipe_command], check=True)
+
+
+def send_pane_command(pane_id: str, command: str) -> bool:
+    sent = subprocess.run(
+        ["tmux", "send-keys", "-t", pane_id, "-l", command],
+        capture_output=True,
+        check=False,
+    )
+    if sent.returncode == 0:
+        sent = subprocess.run(
+            ["tmux", "send-keys", "-t", pane_id, "Enter"],
+            capture_output=True,
+            check=False,
+        )
+    return sent.returncode == 0
+
+
+def stop_process(process: subprocess.Popen[Any]) -> None:
+    process.kill()
+    process.wait()
+
+
 _tmux_coordinators: dict[str, TmuxCommandCoordinator] = {}
 _tmux_coordinators_lock = threading.Lock()
+
+
+def tmux_coordinator_for(session_name: str) -> TmuxCommandCoordinator:
+    with _tmux_coordinators_lock:
+        coordinator = _tmux_coordinators.get(session_name)
+        if coordinator is None:
+            coordinator = TmuxCommandCoordinator(session_name)
+            _tmux_coordinators[session_name] = coordinator
+    return coordinator
+
+
+def tmux_pane_pid(session_name: str) -> int:
+    pane = subprocess.run(
+        ["tmux", "display-message", "-p", "-t", session_name, "#{pane_pid}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    try:
+        return int(pane.stdout.strip())
+    except ValueError:
+        return 0
 
 
 def spawn_tmux_command(
     builder: CommandBuilder, upstream_results: tuple[CommandResult, ...]
 ) -> TmuxProcessHandle:
     assert builder.tmux_name is not None
-    with _tmux_coordinators_lock:
-        coordinator = _tmux_coordinators.get(builder.tmux_name)
-        if coordinator is None:
-            coordinator = TmuxCommandCoordinator(builder.tmux_name)
-            _tmux_coordinators[builder.tmux_name] = coordinator
+    coordinator = tmux_coordinator_for(builder.tmux_name)
     process_id = next(_process_ids)
-    pane = subprocess.run(
-        ["tmux", "display-message", "-p", "-t", builder.tmux_name, "#{pane_pid}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    try:
-        pid = int(pane.stdout.strip())
-    except ValueError:
-        pid = 0
+    pid = tmux_pane_pid(builder.tmux_name)
     marker = uuid.uuid4().hex
     handle = TmuxProcessHandle(
         id=process_id,
@@ -3019,74 +3085,110 @@ def consume_tmux_capture(
     if handle._capture_finished:
         return
     handle._capture_pending += decoded
-    start = f"\x1ePYRUN_START_{handle.marker}\x1e"
-    done = f"\x1ePYRUN_DONE_{handle.marker}:"
-    if not handle._capture_started:
-        start_index = handle._capture_pending.find(start)
-        if start_index < 0:
-            handle._capture_pending = handle._capture_pending[-len(start) :]
-            return
-        handle._capture_pending = handle._capture_pending[start_index + len(start) :]
-        handle._capture_started = True
-    done_index = handle._capture_pending.find(done)
+    if not handle._capture_started and not skip_to_capture_start(handle):
+        return
+    done_index = handle._capture_pending.find(f"\x1ePYRUN_DONE_{handle.marker}:")
     if done_index >= 0:
-        content = handle._capture_pending[:done_index]
-        handle._capture_pending = ""
         handle._capture_finished = True
-        append_sanitized_tmux_output(handle, content, final=True)
+        flush_tmux_capture(handle, handle._capture_pending[:done_index])
         return
     if final:
-        content = handle._capture_pending
-        handle._capture_pending = ""
-        append_sanitized_tmux_output(handle, content, final=True)
+        flush_tmux_capture(handle, handle._capture_pending)
         return
-    marker_index = handle._capture_pending.rfind("\x1e")
-    if marker_index >= 0:
-        content = handle._capture_pending[:marker_index]
-        handle._capture_pending = handle._capture_pending[marker_index:]
-    else:
-        content = handle._capture_pending
-        handle._capture_pending = ""
+    content, handle._capture_pending = split_before_last_record_separator(
+        handle._capture_pending
+    )
     if content:
         append_sanitized_tmux_output(handle, content, final=False)
+
+
+def skip_to_capture_start(handle: TmuxProcessHandle) -> bool:
+    """Drop pending pane output up to the start marker; return whether it was found."""
+    start = f"\x1ePYRUN_START_{handle.marker}\x1e"
+    start_index = handle._capture_pending.find(start)
+    if start_index < 0:
+        handle._capture_pending = handle._capture_pending[-len(start) :]
+        return False
+    handle._capture_pending = handle._capture_pending[start_index + len(start) :]
+    handle._capture_started = True
+    return True
+
+
+def flush_tmux_capture(handle: TmuxProcessHandle, content: str) -> None:
+    handle._capture_pending = ""
+    append_sanitized_tmux_output(handle, content, final=True)
+
+
+def split_before_last_record_separator(text: str) -> tuple[str, str]:
+    """Split text so a possibly incomplete \\x1e marker stays pending."""
+    marker_index = text.rfind("\x1e")
+    if marker_index < 0:
+        return text, ""
+    return text[:marker_index], text[marker_index:]
 
 
 def append_sanitized_tmux_output(
     handle: TmuxProcessHandle, content: str, final: bool
 ) -> None:
     text = handle._sanitize_pending + content
+    clean, consumed = strip_terminal_controls(text)
+    handle._sanitize_pending = "" if final else text[consumed:]
+    if clean:
+        handle._clean_chunks.append(clean)
+
+
+def strip_terminal_controls(text: str) -> tuple[str, int]:
+    """Drop escape sequences and carriage returns.
+
+    Return the clean text and how many characters were consumed; an incomplete
+    escape sequence at the end stays unconsumed.
+    """
     clean: list[str] = []
     index = 0
     while index < len(text):
-        if text[index] != "\x1b":
-            if text[index] != "\r":
-                clean.append(text[index])
-            index += 1
-            continue
-        if index + 1 >= len(text):
-            break
-        kind = text[index + 1]
-        if kind == "[":
-            end = index + 2
-            while end < len(text) and not ("@" <= text[end] <= "~"):
-                end += 1
-            if end >= len(text):
+        if text[index] == "\x1b":
+            end = terminal_escape_end(text, index)
+            if end is None:
                 break
-            index = end + 1
+            index = end
             continue
-        if kind in ("P", "]"):
-            bell = text.find("\x07", index + 2) if kind == "]" else -1
-            terminator = text.find("\x1b\\", index + 2)
-            candidates = [position for position in (bell, terminator) if position >= 0]
-            if not candidates:
-                break
-            end = min(candidates)
-            index = end + (1 if text[end] == "\x07" else 2)
-            continue
-        index += 2
-    handle._sanitize_pending = "" if final else text[index:]
-    if clean:
-        handle._clean_chunks.append("".join(clean))
+        if text[index] != "\r":
+            clean.append(text[index])
+        index += 1
+    return "".join(clean), index
+
+
+def terminal_escape_end(text: str, index: int) -> int | None:
+    """Return the index after the escape sequence at text[index], or None if it is incomplete."""
+    if index + 1 >= len(text):
+        return None
+    kind = text[index + 1]
+    if kind == "[":
+        return control_sequence_end(text, index)
+    if kind in ("P", "]"):
+        return control_string_end(text, index, kind)
+    return index + 2
+
+
+def control_sequence_end(text: str, index: int) -> int | None:
+    """CSI: parameters run until a final byte in the @..~ range."""
+    end = index + 2
+    while end < len(text) and not ("@" <= text[end] <= "~"):
+        end += 1
+    if end >= len(text):
+        return None
+    return end + 1
+
+
+def control_string_end(text: str, index: int, kind: str) -> int | None:
+    """DCS (P) ends at ESC \\; OSC (]) ends at BEL or ESC \\."""
+    bell = text.find("\x07", index + 2) if kind == "]" else -1
+    terminator = text.find("\x1b\\", index + 2)
+    candidates = [position for position in (bell, terminator) if position >= 0]
+    if not candidates:
+        return None
+    end = min(candidates)
+    return end + (1 if text[end] == "\x07" else 2)
 
 
 @dataclass
@@ -3114,19 +3216,16 @@ class ProcessHandle:
         except subprocess.TimeoutExpired as exc:
             kill_command_process_group(self.process)
             stdout, stderr = self.process.communicate()
-            self._result = CommandResult(
-                stdout=stdout,
-                stderr=stderr,
-                exit_code=self.process.returncode,
-                upstream_results=self.upstream_results,
-            )
-            self._write_output()
+            self._store_result(stdout, stderr)
             raise subprocess.TimeoutExpired(
                 [self.program, *self.args],
                 exc.timeout,
                 output=stdout,
                 stderr=stderr,
             ) from exc
+        return self._store_result(stdout, stderr)
+
+    def _store_result(self, stdout: str, stderr: str) -> CommandResult:
         self._result = CommandResult(
             stdout=stdout,
             stderr=stderr,
@@ -3502,6 +3601,29 @@ class PiBridge:
         return self.tools.call("web_search", query)
 
 
+def build_streaming_consoles(
+    console_history: list[str], console_writer: ConsoleWriter | None
+) -> tuple[StreamingConsole, StreamingConsole]:
+    """Create stdout/stderr consoles that share one event order and a bounded history."""
+    console_order = itertools.count()
+
+    def record_console(stream: str, text: str) -> None:
+        console_history.append(text[:-1] if text.endswith("\n") else text)
+        del console_history[:-CONSOLE_LINE_LIMIT]
+        if console_writer is not None:
+            console_writer(stream, text)
+
+    stdout = StreamingConsole("stdout", record_console, console_order.__next__)
+    stderr = StreamingConsole("stderr", record_console, console_order.__next__)
+    return stdout, stderr
+
+
+def evaluation_result(
+    kind: str, code: str, console_history: list[str], **fields: Any
+) -> dict[str, Any]:
+    return {"type": kind, "executed": code, "console": console_history, **fields}
+
+
 class SessionStore:
     def __init__(self, auto_approve: bool = True) -> None:
         self._auto_approve = auto_approve
@@ -3526,16 +3648,7 @@ class SessionStore:
     ) -> dict[str, Any]:
         session = self._session(session_id)
         console_history: list[str] = []
-        console_order = itertools.count()
-
-        def record_console(stream: str, text: str) -> None:
-            console_history.append(text[:-1] if text.endswith("\n") else text)
-            del console_history[:-CONSOLE_LINE_LIMIT]
-            if console_writer is not None:
-                console_writer(stream, text)
-
-        stdout = StreamingConsole("stdout", record_console, console_order.__next__)
-        stderr = StreamingConsole("stderr", record_console, console_order.__next__)
+        stdout, stderr = build_streaming_consoles(console_history, console_writer)
         pi_global = self._build_pi_global(pi, pi_bridge, pi_request_handler)
         try:
             with (
@@ -3547,26 +3660,15 @@ class SessionStore:
                 flush_streaming_consoles(stdout, stderr)
         except ApprovalRequired as exc:
             flush_streaming_consoles(stdout, stderr)
-            return {
-                "type": "needs_approval",
-                "executed": code,
-                "console": console_history,
-                "approval": exc.approval,
-            }
+            return evaluation_result(
+                "needs_approval", code, console_history, approval=exc.approval
+            )
         except Exception as exc:  # noqa: BLE001 - error is returned to JSONL caller.
             flush_streaming_consoles(stdout, stderr)
-            return {
-                "type": "error",
-                "executed": code,
-                "console": console_history,
-                "error": f"Error: {exc}",
-            }
-        return {
-            "type": "completed",
-            "executed": code,
-            "console": console_history,
-            "value": to_json_value(value),
-        }
+            return evaluation_result("error", code, console_history, error=f"Error: {exc}")
+        return evaluation_result(
+            "completed", code, console_history, value=to_json_value(value)
+        )
 
     def _build_pi_global(
         self,
@@ -3711,83 +3813,111 @@ def to_json_value(value: Any) -> Any:
         return repr(value)
     if value is None or isinstance(value, str | int | float | bool):
         return value
-    if isinstance(value, CommandBuilder):
-        serialized = {
-            "program": value.program,
-            "args": list(value.args),
-            "cwd": str(value.working_dir) if value.working_dir is not None else None,
-            "env": to_json_value(value.env_overrides),
-            "stdin": value.stdin,
-        }
-        if value.timeout_seconds is not None:
-            serialized["timeout"] = value.timeout_seconds
-        if value.output_path is not None:
-            serialized["output"] = str(value.output_path)
-        if value.tmux_name is not None:
-            serialized["tmux"] = value.tmux_name
-        if value.capture_result:
-            serialized["capture"] = True
-        if value.stdin_source is not None:
-            serialized["stdin_from"] = to_json_value(value.stdin_source)
-        return serialized
-    if isinstance(value, CommandStream):
-        return {
-            "stream": value.stream,
-            "command": to_json_value(value.builder),
-        }
-    if isinstance(value, CommandResult):
-        return {
-            "stdout": value.stdout,
-            "stderr": value.stderr,
-            "exit_code": value.exit_code,
-            "upstream_results": to_json_value(value.upstream_results),
-        }
-    if isinstance(value, SearchResult):
-        return {
-            "stdout": value.stdout,
-            "stderr": value.stderr,
-            "exit_code": value.exit_code,
-            "text": value.text(),
-            "lines": value.lines(),
-            "json": value.json() if value.json_mode else None,
-        }
-    if isinstance(value, TmuxProcessHandle):
-        return {
-            "id": value.id,
-            "pid": value.pid,
-            "program": value.program,
-            "args": list(value.args),
-            "tmux": value.session_name,
-        }
-    if isinstance(value, ProcessHandle):
-        return {
-            "id": value.id,
-            "pid": value.pid,
-            "program": value.program,
-            "args": list(value.args),
-        }
-    if isinstance(value, HttpRequestBuilder):
-        return {
-            "method": value.method,
-            "url": value.url,
-            "options": to_json_value(value.options),
-        }
-    if isinstance(value, HttpResponse):
-        return {
-            "status": value.status,
-            "headers": to_json_value(value.headers),
-            "body": list(value.body),
-        }
-    if isinstance(value, HelperValue):
-        return to_json_value(value.value)
-    if isinstance(value, bytes):
-        return list(value)
-    if isinstance(value, dict):
-        return {str(key): to_json_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [to_json_value(item) for item in value]
+    for value_type, serialize in JSON_SERIALIZERS:
+        if isinstance(value, value_type):
+            return serialize(value)
     try:
         json.dumps(value)
     except TypeError:
         return repr(value)
     return value
+
+
+def command_builder_to_json(value: CommandBuilder) -> dict[str, Any]:
+    serialized = {
+        "program": value.program,
+        "args": list(value.args),
+        "cwd": str(value.working_dir) if value.working_dir is not None else None,
+        "env": to_json_value(value.env_overrides),
+        "stdin": value.stdin,
+    }
+    if value.timeout_seconds is not None:
+        serialized["timeout"] = value.timeout_seconds
+    if value.output_path is not None:
+        serialized["output"] = str(value.output_path)
+    if value.tmux_name is not None:
+        serialized["tmux"] = value.tmux_name
+    if value.capture_result:
+        serialized["capture"] = True
+    if value.stdin_source is not None:
+        serialized["stdin_from"] = to_json_value(value.stdin_source)
+    return serialized
+
+
+def command_stream_to_json(value: CommandStream) -> dict[str, Any]:
+    return {
+        "stream": value.stream,
+        "command": to_json_value(value.builder),
+    }
+
+
+def command_result_to_json(value: CommandResult) -> dict[str, Any]:
+    return {
+        "stdout": value.stdout,
+        "stderr": value.stderr,
+        "exit_code": value.exit_code,
+        "upstream_results": to_json_value(value.upstream_results),
+    }
+
+
+def search_result_to_json(value: SearchResult) -> dict[str, Any]:
+    return {
+        "stdout": value.stdout,
+        "stderr": value.stderr,
+        "exit_code": value.exit_code,
+        "text": value.text(),
+        "lines": value.lines(),
+        "json": value.json() if value.json_mode else None,
+    }
+
+
+def tmux_process_handle_to_json(value: TmuxProcessHandle) -> dict[str, Any]:
+    return {
+        "id": value.id,
+        "pid": value.pid,
+        "program": value.program,
+        "args": list(value.args),
+        "tmux": value.session_name,
+    }
+
+
+def process_handle_to_json(value: ProcessHandle) -> dict[str, Any]:
+    return {
+        "id": value.id,
+        "pid": value.pid,
+        "program": value.program,
+        "args": list(value.args),
+    }
+
+
+def http_request_to_json(value: HttpRequestBuilder) -> dict[str, Any]:
+    return {
+        "method": value.method,
+        "url": value.url,
+        "options": to_json_value(value.options),
+    }
+
+
+def http_response_to_json(value: HttpResponse) -> dict[str, Any]:
+    return {
+        "status": value.status,
+        "headers": to_json_value(value.headers),
+        "body": list(value.body),
+    }
+
+
+# Checked in order with isinstance; the first matching type wins.
+JSON_SERIALIZERS: tuple[tuple[type, Callable[[Any], Any]], ...] = (
+    (CommandBuilder, command_builder_to_json),
+    (CommandStream, command_stream_to_json),
+    (CommandResult, command_result_to_json),
+    (SearchResult, search_result_to_json),
+    (TmuxProcessHandle, tmux_process_handle_to_json),
+    (ProcessHandle, process_handle_to_json),
+    (HttpRequestBuilder, http_request_to_json),
+    (HttpResponse, http_response_to_json),
+    (HelperValue, lambda value: to_json_value(value.value)),
+    (bytes, list),
+    (dict, lambda value: {str(key): to_json_value(item) for key, item in value.items()}),
+    ((list, tuple), lambda value: [to_json_value(item) for item in value]),
+)

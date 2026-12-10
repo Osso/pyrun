@@ -378,15 +378,16 @@ class TmuxCommandCoordinator:
             )
             if current.returncode != 0:
                 return False
-            if self._shell_is_idle(pane_id, current.stdout.strip()):
+            if self._shell_is_idle(pane_id, current.stdout):
                 return True
             time.sleep(0.05)
         return False
 
-    def _shell_is_idle(self, pane_id: str, current_name: str) -> bool:
+    def _shell_is_idle(self, pane_id: str, current_command: str) -> bool:
         """True when the pane runs its login shell; clears a stale @pyrun_active marker."""
         active = self._show_option("@pyrun_active")
         shell = self._show_option("@pyrun_shell")
+        current_name = current_command.strip()
         if not shell or shell.startswith("tmux"):
             shell = self._learn_shell_name(pane_id, current_name)
             if not shell:
@@ -578,11 +579,15 @@ def consume_tmux_capture(
         return
     done_index = handle._capture_pending.find(f"\x1ePYRUN_DONE_{handle.marker}:")
     if done_index >= 0:
+        content = handle._capture_pending[:done_index]
+        handle._capture_pending = ""
         handle._capture_finished = True
-        flush_tmux_capture(handle, handle._capture_pending[:done_index])
+        append_sanitized_tmux_output(handle, content, final=True)
         return
     if final:
-        flush_tmux_capture(handle, handle._capture_pending)
+        content = handle._capture_pending
+        handle._capture_pending = ""
+        append_sanitized_tmux_output(handle, content, final=True)
         return
     content, handle._capture_pending = split_before_last_record_separator(
         handle._capture_pending
@@ -601,11 +606,6 @@ def skip_to_capture_start(handle: TmuxProcessHandle) -> bool:
     handle._capture_pending = handle._capture_pending[start_index + len(start) :]
     handle._capture_started = True
     return True
-
-
-def flush_tmux_capture(handle: TmuxProcessHandle, content: str) -> None:
-    handle._capture_pending = ""
-    append_sanitized_tmux_output(handle, content, final=True)
 
 
 def split_before_last_record_separator(text: str) -> tuple[str, str]:

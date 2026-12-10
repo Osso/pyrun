@@ -82,6 +82,12 @@ from .data_helpers import (
     parse_or_serialize_delimited as parse_or_serialize_delimited,
     read_toml_file as read_toml_file,
 )
+from .session_paths import (
+    approve_fs_write as approve_fs_write,
+    resolve_session_path as resolve_session_path,
+    session_local_os_cwd as session_local_os_cwd,
+    format_path as format_path,
+)
 
 
 class ApprovalRequired(Exception):
@@ -239,10 +245,6 @@ class FileSystem:
         if not candidate.is_absolute():
             candidate = self._session.cwd / candidate
         return candidate.resolve()
-
-
-def approve_fs_write(session: Session, path: Path) -> None:
-    session.require_approval("fs.write", f"Write {path}", {"path": str(path)})
 
 
 def normalize_read_web_url(url: Any) -> str:
@@ -1127,46 +1129,6 @@ class SshTools:
                 output_path=source.output_path,
             )
         return builder
-
-
-def resolve_session_path(session: Session, path: str | os.PathLike[str]) -> Path:
-    candidate = Path(path).expanduser()
-    if not candidate.is_absolute():
-        candidate = session.cwd / candidate
-    return candidate.resolve()
-
-
-@contextlib.contextmanager
-def session_local_os_cwd(session: Session):
-    original_chdir = os.chdir
-    original_getcwd = os.getcwd
-
-    def chdir(path: str | os.PathLike[str]) -> None:
-        resolved = resolve_session_path(session, path)
-        if not resolved.is_dir():
-            raise NotADirectoryError(str(resolved))
-        session.cwd = resolved
-
-    def getcwd() -> str:
-        return str(session.cwd)
-
-    os.chdir = chdir
-    os.getcwd = getcwd
-    try:
-        yield
-    finally:
-        os.chdir = original_chdir
-        os.getcwd = original_getcwd
-
-
-def format_path(path: Path, cwd: Path, absolute: bool) -> str:
-    resolved = path.resolve()
-    if absolute:
-        return str(resolved)
-    try:
-        return resolved.relative_to(cwd).as_posix()
-    except ValueError:
-        return str(resolved)
 
 
 class TempNamespace:

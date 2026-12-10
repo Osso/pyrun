@@ -17,9 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .command_io import (
-    CommandResult,
-)
+from .command_io import CommandResult
 from .commands import (
     CommandBuilder,
     append_commit_flags,
@@ -30,29 +28,18 @@ from .commands import (
     required_commit_subject,
     ssh_base_args,
 )
-from .data_helpers import (
-    AttrDict,
-    serialize_delimited_rows,
-    write_text_file,
-)
+from .data_helpers import AttrDict, serialize_delimited_rows, write_text_file
 from .file_patch import (
     apply_hunks,
     normalize_replace_options,
     parse_patch_input,
     replace_text,
 )
-from .session_paths import (
-    approve_fs_write,
-    resolve_session_path,
-)
+from .session_paths import approve_fs_write, resolve_session_path
 
 if TYPE_CHECKING:
-    from .file_patch import (
-        FilePatch,
-    )
-    from .runtime import (
-        Session,
-    )
+    from .file_patch import FilePatch
+    from .runtime import Session
 
 
 def normalize_read_web_url(url: Any) -> str:

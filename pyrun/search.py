@@ -10,15 +10,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .session_paths import (
-    format_path,
-    resolve_session_path,
-)
+from .session_paths import format_path, resolve_session_path
 
 if TYPE_CHECKING:
-    from .runtime import (
-        Session,
-    )
+    from .runtime import Session
 
 
 class FdNamespace:

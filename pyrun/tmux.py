@@ -16,18 +16,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .command_io import (
-    CommandResult,
-    _process_ids,
-)
-from .data_helpers import (
-    write_text_file,
-)
+from .command_io import CommandResult, _process_ids
+from .data_helpers import write_text_file
 
 if TYPE_CHECKING:
-    from .runtime import (
-        CommandBuilder,
-    )
+    from .commands import CommandBuilder
 
 
 def validate_tmux_session_name(name: str) -> None:

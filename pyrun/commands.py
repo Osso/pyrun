@@ -18,22 +18,12 @@ from .command_io import (
     command_process_options,
     kill_command_process_group,
 )
-from .data_helpers import (
-    serialize_delimited_rows,
-    write_text_file,
-)
-from .tmux import (
-    spawn_tmux_command,
-    validate_tmux_session_name,
-)
+from .data_helpers import serialize_delimited_rows, write_text_file
+from .tmux import spawn_tmux_command, validate_tmux_session_name
 
 if TYPE_CHECKING:
-    from .runtime import (
-        Session,
-    )
-    from .tmux import (
-        TmuxProcessHandle,
-    )
+    from .runtime import Session
+    from .tmux import TmuxProcessHandle
 
 
 def validate_command_stream_name(stream: str) -> None:

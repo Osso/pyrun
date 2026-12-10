@@ -8,9 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .runtime import (
-        Session,
-    )
+    from .runtime import Session
 
 
 def approve_fs_write(session: Session, path: Path) -> None:

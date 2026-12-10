@@ -12,9 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .runtime import (
-        Session,
-    )
+    from .runtime import Session
 
 
 class HttpNamespace:

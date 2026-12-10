@@ -1,6 +1,6 @@
 # Command execution
 
-Pyrun exposes immediate `run.*` commands and configurable `cli.*` command builders from `pyrun/runtime.py`.
+Pyrun exposes immediate `run.*` commands and configurable `cli.*` command builders from `pyrun/commands.py`.
 
 ## What it must do
 
@@ -18,11 +18,13 @@ Pyrun exposes immediate `run.*` commands and configurable `cli.*` command builde
 
 ## Implementation inventory
 
-- `pyrun/runtime.py` — command builders, execution, forwarding, capture, and history.
+- `pyrun/commands.py` — command builders, execution, forwarding, and history.
+- `pyrun/command_io.py` — pipe pumping, stream capture, and spill-to-file.
 
 ## Tests asserting this spec
 
 - `tests/test_runtime.py`
+- `tests/test_runtime_helpers.py`
 
 ## Known gaps (current cycle)
 

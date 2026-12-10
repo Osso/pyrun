@@ -16,7 +16,7 @@ On POSIX CPython 3.13, `rglob('*')` caches each entry's path string. For a liter
 ## Implementation inventory
 
 - `pyrun/path_search.py`: recognize and optimize the two basename expressions.
-- `pyrun/runtime.py`: apply the optimization before statement compilation.
+- `pyrun/evaluation.py`: apply the optimization before statement compilation.
 
 ## Tests asserting this spec
 

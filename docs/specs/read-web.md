@@ -40,7 +40,7 @@ Pyrun exposes `tools.read_web(url, options=None)` for reading static HTTP/HTTPS 
 
 ## Implementation inventory
 
-- `pyrun/runtime.py` — validates inputs, requests approval, builds the `w3m` command, executes it, and returns the attribute-accessible page result.
+- `pyrun/tools.py` — validates inputs, requests approval, builds the `w3m` command, executes it, and returns the attribute-accessible page result.
 
 ## Tests asserting this spec
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from pyrun import runtime
+from pyrun import command_io, runtime
 from pyrun.jsonl import EvaluationRequest, InvalidRequest, parse_request
 from pyrun.path_search import optimize_guarded_loop
 
@@ -127,7 +127,7 @@ class StreamPumpTests(unittest.TestCase):
         os.close(write_fd)
         sink = runtime.StreamCapture("stdout")
         errors: list[OSError] = []
-        with mock.patch.object(runtime, "PIPE_READ_BYTES", read_bytes):
+        with mock.patch.object(command_io, "PIPE_READ_BYTES", read_bytes):
             runtime.pump_command_stream(os.fdopen(read_fd, "rb"), sink, output, errors)
         return sink, errors
 

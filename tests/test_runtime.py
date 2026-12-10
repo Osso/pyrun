@@ -17,7 +17,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-from pyrun import runtime
+from pyrun import command_io, runtime
 from pyrun.runtime import CommandBuilder, Session, SessionStore, Tools
 
 
@@ -1155,8 +1155,8 @@ d.cleanup()
                 f"import sys\nsys.stdout.write({line!r} * {lines})",
             ).capture()
             with (
-                mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", limit),
-                mock.patch.object(runtime, "SPILL_DIR", Path(tmp)),
+                mock.patch.object(command_io, "CAPTURE_LIMIT_CHARS", limit),
+                mock.patch.object(command_io, "SPILL_DIR", Path(tmp)),
             ):
                 tracemalloc.start()
                 try:
@@ -1199,8 +1199,8 @@ d.cleanup()
                 "import sys\nsys.stdout.write('x' * 2048)",
             ).capture()
             with (
-                mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", 1024),
-                mock.patch.object(runtime, "SPILL_DIR", tmp_path),
+                mock.patch.object(command_io, "CAPTURE_LIMIT_CHARS", 1024),
+                mock.patch.object(command_io, "SPILL_DIR", tmp_path),
             ):
                 result = command.run()
 
@@ -1228,8 +1228,8 @@ d.cleanup()
             in_use = runtime.StreamCapture("stdout")
             try:
                 with (
-                    mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", 8),
-                    mock.patch.object(runtime, "SPILL_DIR", tmp_path),
+                    mock.patch.object(command_io, "CAPTURE_LIMIT_CHARS", 8),
+                    mock.patch.object(command_io, "SPILL_DIR", tmp_path),
                 ):
                     in_use.add("x" * 9)
                 self.assertIsNotNone(in_use.spill_path)
@@ -1246,8 +1246,8 @@ d.cleanup()
                     "import sys\nsys.stdout.write('y' * 2048)",
                 ).capture()
                 with (
-                    mock.patch.object(runtime, "CAPTURE_LIMIT_CHARS", 1024),
-                    mock.patch.object(runtime, "SPILL_DIR", tmp_path),
+                    mock.patch.object(command_io, "CAPTURE_LIMIT_CHARS", 1024),
+                    mock.patch.object(command_io, "SPILL_DIR", tmp_path),
                 ):
                     result = command.run()
                     in_use.add("z")

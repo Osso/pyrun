@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from pyrun import command_io, runtime
+from pyrun import command_io, pi_bridge, runtime
 from pyrun.jsonl import EvaluationRequest, InvalidRequest, parse_request
 from pyrun.path_search import optimize_guarded_loop
 
@@ -284,7 +284,7 @@ class StreamingConsoleHistoryTests(unittest.TestCase):
         stdout, stderr = runtime.build_streaming_consoles(
             history, lambda stream, text: events.append((stream, text))
         )
-        with mock.patch.object(runtime, "CONSOLE_LINE_LIMIT", 2):
+        with mock.patch.object(pi_bridge, "CONSOLE_LINE_LIMIT", 2):
             stdout.write("one\n")
             stderr.write("two\n")
             stdout.write("three\n")

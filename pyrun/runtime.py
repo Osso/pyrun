@@ -568,6 +568,13 @@ class FileSystem:
         return candidate.resolve()
 
 
+def format_evaluation_error(exc: BaseException) -> str:
+    """`Error: <ExceptionType>: <message>`, or `Error: <ExceptionType>` without a message."""
+    message = str(exc)
+    name = type(exc).__name__
+    return f"Error: {name}: {message}" if message else f"Error: {name}"
+
+
 def evaluation_result(
     kind: str, code: str, console_history: list[str], **fields: Any
 ) -> dict[str, Any]:
@@ -615,7 +622,7 @@ class SessionStore:
             )
         except Exception as exc:  # noqa: BLE001 - error is returned to JSONL caller.
             flush_streaming_consoles(stdout, stderr)
-            return evaluation_result("error", code, console_history, error=f"Error: {exc}")
+            return evaluation_result("error", code, console_history, error=format_evaluation_error(exc))
         return evaluation_result(
             "completed", code, console_history, value=to_json_value(value)
         )

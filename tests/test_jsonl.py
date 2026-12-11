@@ -194,11 +194,17 @@ class JsonlProtocolTests(unittest.TestCase):
             result["value"], {"nan": "nan", "values": ["inf", "-inf", 1.5]}
         )
 
-    def test_undefined_name_error_has_error_prefix(self):
+    def test_undefined_name_error_has_error_prefix_and_exception_type(self):
         result = self.handle(json.dumps({"code": "Path('note.txt')"}))
 
         self.assertEqual(result["type"], "error")
-        self.assertEqual(result["error"], "Error: name 'Path' is not defined")
+        self.assertEqual(result["error"], "Error: NameError: name 'Path' is not defined")
+
+    def test_error_without_a_message_names_the_exception_type(self):
+        result = self.handle(json.dumps({"code": "raise ValueError()"}))
+
+        self.assertEqual(result["type"], "error")
+        self.assertEqual(result["error"], "Error: ValueError")
 
     def test_complete_lines_stream_without_explicit_flush(self):
         protocol = io.StringIO()

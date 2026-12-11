@@ -47,6 +47,9 @@ PIPE_READ_BYTES = 64 * 1024
 # In-memory limit per captured command stream. Beyond it the whole stream goes
 # to a file in /var/tmp; /tmp can be RAM-backed tmpfs.
 CAPTURE_LIMIT_CHARS = 64 * 1024 * 1024
+# Spill file limit per stream. Unbounded searches (rg over ~/.worktrees) wrote
+# 15-34 GiB spills that filled the disk; later output is drained, not kept.
+SPILL_LIMIT_CHARS = 1024 * 1024 * 1024
 SPILL_DIR = Path("/var/tmp")
 SPILL_RETENTION_SECONDS = 3600
 
@@ -79,6 +82,7 @@ class StreamCapture:
         self.size = 0
         self.spill_path: Path | None = None
         self.spill_file: io.TextIOWrapper | None = None
+        self.spilled = 0
         self.error: OSError | None = None
 
     def add(self, chunk: str) -> None:
@@ -105,8 +109,11 @@ class StreamCapture:
                 chunk = "".join(self.head) + chunk
                 self.head = [chunk[:CAPTURE_LIMIT_CHARS]]
             assert self.spill_file is not None
-            self.spill_file.write(chunk)
-            self.spill_file.flush()
+            chunk = chunk[: SPILL_LIMIT_CHARS - self.spilled]
+            if chunk:
+                self.spill_file.write(chunk)
+                self.spill_file.flush()
+                self.spilled += len(chunk)
         except OSError as error:
             self.error = error
 
@@ -123,9 +130,13 @@ class StreamCapture:
         head = "".join(self.head)
         if self.spill_path is None:
             return head
+        if self.spilled < self.size:
+            saved = f"first {self.spilled} characters of {self.name}"
+        else:
+            saved = f"full {self.name}"
         return (
             f"{head}\n[pyrun: {self.name} truncated to {CAPTURE_LIMIT_CHARS} of {self.size} "
-            f"characters; full {self.name}: {self.spill_path}]\n"
+            f"characters; {saved}: {self.spill_path}]\n"
         )
 
 

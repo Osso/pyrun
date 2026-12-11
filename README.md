@@ -404,9 +404,11 @@ retaining the same text in the returned `CommandResult.stdout` when capture is
 enabled. `.spawn().wait()` keeps its completion-time file write behavior.
 
 `.run()` keeps at most 64 Mi characters of each stream in memory. Beyond that,
-the whole stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned
+the stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned
 text is the first 64 Mi characters plus a
 `[pyrun: stdout truncated to ... characters; full stdout: <path>]` line.
+The spill file keeps at most 1 Gi characters; pyrun drains the rest without
+keeping it, and the line then reads `first <n> characters of stdout: <path>`.
 A failed spill write raises the `OSError` after the command exits. Each
 `pyrun-jsonl` start and each new spill delete your unlocked spill files older
 than 1 hour.

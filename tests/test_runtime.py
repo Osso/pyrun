@@ -1177,6 +1177,33 @@ d.cleanup()
             )
             self.assertLess(peak, 8 * limit)
 
+    def test_command_builder_capture_stops_spill_file_at_spill_limit(self):
+        limit = 1024
+        spill_limit = 4096
+        full = "y" * 10000
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Session(cwd=Path(tmp))
+            command = CommandBuilder(session, sys.executable)(
+                "-c", f"import sys\nsys.stdout.write({full!r})"
+            ).capture()
+            with (
+                mock.patch.object(command_io, "CAPTURE_LIMIT_CHARS", limit),
+                mock.patch.object(command_io, "SPILL_LIMIT_CHARS", spill_limit),
+                mock.patch.object(command_io, "SPILL_DIR", Path(tmp)),
+            ):
+                result = command.run()
+
+            spill_paths = list(Path(tmp).glob("pyrun-stdout-*.log"))
+            self.assertEqual(len(spill_paths), 1)
+            self.assertEqual(spill_paths[0].read_text(), full[:spill_limit])
+            self.assertEqual(result.exit_code, 0)
+            self.assertEqual(
+                result.stdout,
+                full[:limit]
+                + f"\n[pyrun: stdout truncated to {limit} of {len(full)} characters; "
+                f"first {spill_limit} characters of stdout: {spill_paths[0]}]\n",
+            )
+
     def test_command_builder_capture_prunes_stale_spills_when_spilling(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)

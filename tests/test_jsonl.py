@@ -1,12 +1,15 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from pyrun import command_io
 from pyrun.jsonl import handle_line, main, run_jsonl
 from pyrun.runtime import SessionStore, StreamingConsole
 
@@ -19,6 +22,25 @@ class InteractiveInput(io.StringIO):
 class JsonlProtocolTests(unittest.TestCase):
     def setUp(self):
         self.store = SessionStore()
+
+    def test_runner_start_prunes_stale_spills_without_a_new_spill(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            old_time = time.time() - 2 * 3600
+            stale = tmp_path / "pyrun-stdout-stale.log"
+            stale.write_text("stale\n")
+            os.utime(stale, (old_time, old_time))
+            fresh = tmp_path / "pyrun-stderr-fresh.log"
+            fresh.write_text("fresh\n")
+            stdout = io.StringIO()
+
+            with mock.patch.object(command_io, "SPILL_DIR", tmp_path):
+                exit_code = run_jsonl(io.StringIO('{"code":"print(1)"}\n'), stdout, io.StringIO())
+
+            self.assertEqual(exit_code, 0)
+            self.assertFalse(stale.exists())
+            self.assertTrue(fresh.exists())
+            self.assertEqual(json.loads(stdout.getvalue())["type"], "completed")
 
     def handle(self, line):
         return handle_line(self.store, line, 7)

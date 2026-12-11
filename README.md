@@ -407,7 +407,9 @@ enabled. `.spawn().wait()` keeps its completion-time file write behavior.
 the whole stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned
 text is the first 64 Mi characters plus a
 `[pyrun: stdout truncated to ... characters; full stdout: <path>]` line.
-A failed spill write raises the `OSError` after the command exits.
+A failed spill write raises the `OSError` after the command exits. Each
+`pyrun-jsonl` start and each new spill delete your unlocked spill files older
+than 1 hour.
 
 ### tmux-backed command sessions
 

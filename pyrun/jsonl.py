@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from dataclasses import dataclass
 from typing import Any, TextIO
 
+from . import command_io
 from .runtime import SessionStore, to_json_value
 
 
@@ -40,6 +42,7 @@ def main(
 
 
 def run_jsonl(stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
+    command_io.prune_stale_spills(command_io.SPILL_DIR, time.time())
     store = SessionStore()
     line_number = 0
     while True:

@@ -7,7 +7,6 @@ import json
 import math
 import os
 import shutil
-import sqlite3
 import subprocess
 import tempfile
 import urllib.parse
@@ -247,6 +246,8 @@ class SqliteNamespace:
         sql: str,
         options: dict[str, Any] | None = None,
     ) -> Any:
+        import sqlite3
+
         del options
         target = resolve_session_path(self._session, database)
         target.parent.mkdir(parents=True, exist_ok=True)

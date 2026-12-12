@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    import urllib.request
+    from urllib.request import Request
 
     from .runtime import Session
 
@@ -189,16 +189,14 @@ class HttpResponse:
         return json.loads(self.text())
 
 
-def build_url_request(
-    method: str, url: str, options: dict[str, Any]
-) -> urllib.request.Request:
-    import urllib.request
+def build_url_request(method: str, url: str, options: dict[str, Any]) -> Request:
+    from urllib.request import Request
 
     headers = {
         str(key): str(value) for key, value in options.get("headers", {}).items()
     }
     data = encode_request_body(options, headers)
-    return urllib.request.Request(url, data=data, headers=headers, method=method)
+    return Request(url, data=data, headers=headers, method=method)
 
 
 def encode_request_body(

@@ -10,9 +10,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
-import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any

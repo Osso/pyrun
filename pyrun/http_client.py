@@ -6,12 +6,13 @@ import json
 import os
 import urllib.error
 import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    import urllib.request
+
     from .runtime import Session
 
 
@@ -141,9 +142,11 @@ class HttpRequestBuilder:
             f"{self.method} {self.url}",
             {"method": self.method, "url": self.url},
         )
+        from urllib.request import urlopen
+
         request = build_url_request(self.method, self.url, self.options)
         try:
-            with urllib.request.urlopen(request) as response:
+            with urlopen(request) as response:
                 return http_response_from(
                     response.status, response.headers.items(), response.read()
                 )
@@ -189,6 +192,8 @@ class HttpResponse:
 def build_url_request(
     method: str, url: str, options: dict[str, Any]
 ) -> urllib.request.Request:
+    import urllib.request
+
     headers = {
         str(key): str(value) for key, value in options.get("headers", {}).items()
     }

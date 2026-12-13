@@ -1,4 +1,5 @@
 import contextlib
+import gc
 import io
 import json
 import os
@@ -45,6 +46,29 @@ class RuntimeTests(unittest.TestCase):
 
     def eval(self, code, session_id="default"):
         return self.store.evaluate(code, session_id=session_id)
+
+    def test_named_evaluation_releases_temporary_globals_without_collection(self):
+        if gc.isenabled():
+            self.addCleanup(gc.enable)
+            gc.disable()
+        result = self.eval(
+            "import types, weakref\n"
+            "temporary = types.ModuleType('temporary')\n"
+            "ctx.probe = weakref.ref(temporary)\n"
+            "ctx.saved = 42"
+        )
+        self.assertEqual(result["type"], "completed")
+        result = self.eval("[ctx.probe() is None, ctx.saved]")
+        self.assertEqual(result["value"], [True, 42])
+
+    def test_pi_imports_see_current_evaluation_globals(self):
+        result = self.eval(
+            "answer = 41\n"
+            "from pi import answer as first\n"
+            "answer += 1\n"
+            "[first, __import__('pi').answer]"
+        )
+        self.assertEqual(result["value"], [41, 42])
 
     def test_from_pi_star_import_exposes_command_helpers(self):
         result = self.eval(

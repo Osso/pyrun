@@ -6,6 +6,7 @@ import glob as glob_module
 import json
 import os
 import types
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -417,6 +418,12 @@ class ApprovalRequired(Exception):
         self.approval = approval
 
 
+class _EvalGlobals(dict[str, Any]):
+    """Allow the import hook to refer to the live namespace without owning it."""
+
+    __slots__ = ("__weakref__",)
+
+
 @dataclass
 class Session:
     cwd: Path = field(default_factory=lambda: Path.cwd())
@@ -430,28 +437,30 @@ class Session:
         fs = FileSystem(self)
         cli = CommandNamespace(self, immediate=False)
         run = CommandNamespace(self, immediate=True)
-        globals_map = {
-            "json": json,
-            "ctx": self.ctx,
-            "host": host,
-            "fs": fs,
-            "cli": cli,
-            "run": run,
-            "tools": Tools(self),
-            "tmp": TempNamespace(self),
-            "http": HttpNamespace(self),
-            "fd": FdNamespace(self),
-            "rg": RgNamespace(self),
-            "sqlite": SqliteNamespace(self),
-            "kubectl": KubectlNamespace(self),
-            "text": TextNamespace(),
-            "seq": SeqNamespace(),
-            "obj": ObjNamespace(),
-            "hr": hr,
-        }
+        globals_map = _EvalGlobals(
+            {
+                "json": json,
+                "ctx": self.ctx,
+                "host": host,
+                "fs": fs,
+                "cli": cli,
+                "run": run,
+                "tools": Tools(self),
+                "tmp": TempNamespace(self),
+                "http": HttpNamespace(self),
+                "fd": FdNamespace(self),
+                "rg": RgNamespace(self),
+                "sqlite": SqliteNamespace(self),
+                "kubectl": KubectlNamespace(self),
+                "text": TextNamespace(),
+                "seq": SeqNamespace(),
+                "obj": ObjNamespace(),
+                "hr": hr,
+            }
+        )
         if pi is not None:
             globals_map["pi"] = pi
-        globals_map["__builtins__"] = build_eval_builtins(globals_map)
+        globals_map["__builtins__"] = build_eval_builtins(weakref.proxy(globals_map))
         return globals_map
 
     def require_approval(self, tool: str, summary: str, args: dict[str, Any]) -> None:

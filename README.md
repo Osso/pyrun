@@ -173,6 +173,7 @@ Evaluations may also use `from pi import *` to import these helper namespaces,
 including `cli`, without changing the optional `pi` bridge object.
 
 - `json`: Python standard-library module, available without `import json` in every evaluation.
+- `Path` (`pathlib.Path`), `os`, `re`, `sys`, `time`, `collections`: also available without an import.
 - `ctx`: persistent dict-like object with attribute access.
 - `host.cwd()`, `host.cd(path)`.
 - `fs.read(path)`, `fs.write(path, content)`, `fs.exists(path)`,

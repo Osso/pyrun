@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import builtins
+import collections
 import contextlib
 import glob as glob_module
 import json
 import os
+import re
+import sys
+import time
 import types
 import weakref
 from dataclasses import dataclass, field
@@ -440,6 +444,12 @@ class Session:
         globals_map = _EvalGlobals(
             {
                 "json": json,
+                "Path": Path,
+                "os": os,
+                "re": re,
+                "sys": sys,
+                "time": time,
+                "collections": collections,
                 "ctx": self.ctx,
                 "host": host,
                 "fs": fs,

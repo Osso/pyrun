@@ -134,6 +134,17 @@ class JsonlProtocolTests(unittest.TestCase):
                 self.assertEqual(result["type"], "completed")
                 self.assertEqual(result["value"], expected)
 
+    def test_common_stdlib_names_are_preloaded(self):
+        code = (
+            "[Path('a', 'b').name, os.sep, re.sub('x', 'y', 'axa'), "
+            "sys.maxsize > 0, time.time() > 0, "
+            "collections.Counter('aab')['a']]"
+        )
+        result = self.handle(json.dumps({"code": code}))
+
+        self.assertEqual(result["type"], "completed")
+        self.assertEqual(result["value"], ["b", "/", "aya", True, True, 2])
+
     def test_yaml_is_available_to_evaluations(self):
         result = self.handle(
             json.dumps({"code": "import yaml\nyaml.safe_load('enabled: true')"})
@@ -195,10 +206,10 @@ class JsonlProtocolTests(unittest.TestCase):
         )
 
     def test_undefined_name_error_has_error_prefix_and_exception_type(self):
-        result = self.handle(json.dumps({"code": "Path('note.txt')"}))
+        result = self.handle(json.dumps({"code": "shutil.which('sh')"}))
 
         self.assertEqual(result["type"], "error")
-        self.assertEqual(result["error"], "Error: NameError: name 'Path' is not defined")
+        self.assertEqual(result["error"], "Error: NameError: name 'shutil' is not defined")
 
     def test_error_without_a_message_names_the_exception_type(self):
         result = self.handle(json.dumps({"code": "raise ValueError()"}))

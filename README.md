@@ -103,6 +103,8 @@ pi.models.set("openai-codex", "gpt-5.6-terra", "medium")
 
 `pi.models.scoped()` lists the current session's configured model scope.
 
+Bridge calls are thread-safe: several threads in one evaluation may call `pi.*` at the same time, and each gets its own reply. Each `pi_request` line carries an `id`, and the host must echo that `id` in its reply.
+
 ### MCP stdio server
 
 `pyrun` also exposes a minimal MCP stdio server:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, TextIO
@@ -158,30 +159,87 @@ def create_console_writer(stdout: TextIO | None):
 def create_pi_request_handler(stdin: TextIO | None, stdout: TextIO | None):
     if stdin is None or stdout is None:
         return None
+    return PiRequestChannel(stdin, stdout).request
 
-    def request(method: str, params: Any) -> Any:
-        stdout.write(
-            json.dumps(
-                {"type": "pi_request", "method": method, "params": params},
-                separators=(",", ":"),
+
+class PiRequestChannel:
+    """Pi bridge requests for one evaluation; safe to call from several threads.
+
+    Each request carries an id that Pi echoes in its reply, so replies may arrive in any
+    order. Only a thread with an outstanding request reads stdin, one at a time, and it
+    hands each reply to the thread waiting for that id. No thread reads once every request
+    has its reply, so stdin stays free for the next evaluation request.
+    """
+
+    def __init__(self, stdin: TextIO, stdout: TextIO) -> None:
+        self._stdin = stdin
+        self._stdout = stdout
+        self._condition = threading.Condition()
+        self._next_id = 0
+        self._replies: dict[int, dict[str, Any]] = {}
+        self._reading = False
+        self._failure: str | None = None
+
+    def request(self, method: str, params: Any) -> Any:
+        with self._condition:
+            self._next_id += 1
+            request_id = self._next_id
+            self._stdout.write(
+                json.dumps(
+                    {
+                        "type": "pi_request",
+                        "id": request_id,
+                        "method": method,
+                        "params": params,
+                    },
+                    separators=(",", ":"),
+                )
+                + "\n"
             )
-            + "\n"
-        )
-        stdout.flush()
-        line = stdin.readline()
-        if line == "":
-            raise RuntimeError("Pi bridge response stream ended")
-        try:
-            response = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"invalid Pi bridge response: {exc}") from exc
-        if not isinstance(response, dict):
-            raise RuntimeError("Pi bridge response must be an object")
+            self._stdout.flush()
+            response = self._wait_for_reply(request_id)
         if "error" in response:
             raise RuntimeError(str(response["error"]))
         return response.get("result")
 
-    return request
+    def _wait_for_reply(self, request_id: int) -> dict[str, Any]:
+        while request_id not in self._replies:
+            if self._failure is not None:
+                raise RuntimeError(self._failure)
+            if self._reading:
+                self._condition.wait()
+                continue
+            self._reading = True
+            self._condition.release()
+            try:
+                line = self._stdin.readline()
+            finally:
+                self._condition.acquire()
+                self._reading = False
+            self._store_reply(line)
+            self._condition.notify_all()
+        return self._replies.pop(request_id)
+
+    def _store_reply(self, line: str) -> None:
+        try:
+            self._replies.update([parse_pi_reply(line)])
+        except RuntimeError as exc:
+            self._failure = str(exc)
+
+
+def parse_pi_reply(line: str) -> tuple[int, dict[str, Any]]:
+    if line == "":
+        raise RuntimeError("Pi bridge response stream ended")
+    try:
+        response = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"invalid Pi bridge response: {exc}") from exc
+    if not isinstance(response, dict):
+        raise RuntimeError("Pi bridge response must be an object")
+    request_id = response.get("id")
+    if not isinstance(request_id, int):
+        raise RuntimeError("Pi bridge response has no id")
+    return request_id, response
 
 
 if __name__ == "__main__":

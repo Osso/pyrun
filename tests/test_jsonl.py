@@ -527,12 +527,13 @@ class JsonlProtocolTests(unittest.TestCase):
                 current_request,
                 {
                     "type": "pi_request",
+                    "id": 1,
                     "method": "agents.current",
                     "params": None,
                 },
             )
             process.stdin.write(
-                json.dumps({"result": {"id": "main", "displayName": "Main thread"}})
+                json.dumps({"id": 1, "result": {"id": "main", "displayName": "Main thread"}})
                 + "\n"
             )
             process.stdin.flush()
@@ -542,12 +543,13 @@ class JsonlProtocolTests(unittest.TestCase):
                 select_request,
                 {
                     "type": "pi_request",
+                    "id": 2,
                     "method": "agents.select",
                     "params": {"agentId": "agent-1"},
                 },
             )
             process.stdin.write(
-                json.dumps({"result": {"id": "agent-1", "displayName": "Scout"}}) + "\n"
+                json.dumps({"id": 2, "result": {"id": "agent-1", "displayName": "Scout"}}) + "\n"
             )
             process.stdin.flush()
 
@@ -556,6 +558,7 @@ class JsonlProtocolTests(unittest.TestCase):
                 last_message_request,
                 {
                     "type": "pi_request",
+                    "id": 3,
                     "method": "messages.last",
                     "params": None,
                 },
@@ -563,6 +566,7 @@ class JsonlProtocolTests(unittest.TestCase):
             process.stdin.write(
                 json.dumps(
                     {
+                        "id": 3,
                         "result": {
                             "entryId": "entry-1",
                             "role": "assistant",
@@ -652,13 +656,13 @@ class JsonlProtocolTests(unittest.TestCase):
                         request = json.loads(process.stdout.readline())
                         self.assertEqual(
                             request,
-                            {"type": "pi_request", "method": method, "params": params},
+                            {"type": "pi_request", "id": 1, "method": method, "params": params},
                         )
                         process.stdin.write(
                             json.dumps(
-                                {"error": "denied"}
+                                {"id": 1, "error": "denied"}
                                 if error
-                                else {"result": {"accepted": True}}
+                                else {"id": 1, "result": {"accepted": True}}
                             )
                             + "\n"
                         )
@@ -706,13 +710,14 @@ class JsonlProtocolTests(unittest.TestCase):
                 request,
                 {
                     "type": "pi_request",
+                    "id": 1,
                     "method": "agents.wait",
                     "params": {"agentId": "agent-1"},
                 },
             )
 
             process.stdin.write(
-                json.dumps({"result": {"id": "agent-1", "status": "done"}}) + "\n"
+                json.dumps({"id": 1, "result": {"id": "agent-1", "status": "done"}}) + "\n"
             )
             process.stdin.flush()
             result = json.loads(process.stdout.readline())
@@ -744,7 +749,7 @@ class JsonlProtocolTests(unittest.TestCase):
             process.stdin.flush()
             self.assertEqual(json.loads(process.stdout.readline())["method"], "compact")
 
-            process.stdin.write(json.dumps({"error": "denied"}) + "\n")
+            process.stdin.write(json.dumps({"id": 1, "error": "denied"}) + "\n")
             process.stdin.flush()
             result = json.loads(process.stdout.readline())
 
@@ -782,6 +787,7 @@ class JsonlProtocolTests(unittest.TestCase):
                 request,
                 {
                     "type": "pi_request",
+                    "id": 1,
                     "method": "models.scoped",
                     "params": None,
                 },
@@ -790,6 +796,7 @@ class JsonlProtocolTests(unittest.TestCase):
             process.stdin.write(
                 json.dumps(
                     {
+                        "id": 1,
                         "result": [
                             {
                                 "provider": "openai",
@@ -849,12 +856,13 @@ class JsonlProtocolTests(unittest.TestCase):
                 request,
                 {
                     "type": "pi_request",
+                    "id": 1,
                     "method": "tools.call",
                     "params": {"name": "web_search", "params": {"query": "current Pi release"}},
                 },
             )
 
-            process.stdin.write(json.dumps({"result": {"text": "Pi release notes"}}) + "\n")
+            process.stdin.write(json.dumps({"id": 1, "result": {"text": "Pi release notes"}}) + "\n")
             process.stdin.flush()
             result = json.loads(process.stdout.readline())
 
@@ -890,9 +898,9 @@ class JsonlProtocolTests(unittest.TestCase):
             list_request = json.loads(process.stdout.readline())
             self.assertEqual(
                 list_request,
-                {"type": "pi_request", "method": "commands.list", "params": None},
+                {"type": "pi_request", "id": 1, "method": "commands.list", "params": None},
             )
-            process.stdin.write(json.dumps({"result": [{"name": "usage"}]}) + "\n")
+            process.stdin.write(json.dumps({"id": 1, "result": [{"name": "usage"}]}) + "\n")
             process.stdin.flush()
 
             run_request = json.loads(process.stdout.readline())
@@ -900,11 +908,12 @@ class JsonlProtocolTests(unittest.TestCase):
                 run_request,
                 {
                     "type": "pi_request",
+                    "id": 2,
                     "method": "commands.run",
                     "params": {"name": "usage", "args": "reset"},
                 },
             )
-            process.stdin.write(json.dumps({"result": {"displayed": True}}) + "\n")
+            process.stdin.write(json.dumps({"id": 2, "result": {"displayed": True}}) + "\n")
             process.stdin.flush()
             result = json.loads(process.stdout.readline())
 

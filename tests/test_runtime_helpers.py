@@ -112,7 +112,7 @@ class FailingOutput:
     def __init__(self) -> None:
         self.writes = 0
 
-    def write(self, chunk: str) -> None:
+    def write(self, chunk: bytes) -> None:
         self.writes += 1
         raise OSError("disk full")
 
@@ -132,11 +132,11 @@ class StreamPumpTests(unittest.TestCase):
         return sink, errors
 
     def test_pump_keeps_read_chunk_boundaries_and_translates_newlines(self):
-        output = io.StringIO()
+        output = io.BytesIO()
         sink, errors = self.pump(b"abc\r\nxy\r", output)
         self.assertEqual(sink.head, ["abc", "\nxy", "\n"])
         self.assertEqual(sink.text(), "abc\nxy\n")
-        self.assertEqual(output.getvalue(), "abc\nxy\n")
+        self.assertEqual(output.getvalue(), b"abc\r\nxy\r")
         self.assertEqual(errors, [])
 
     def test_pump_stops_writing_output_after_first_failure(self):

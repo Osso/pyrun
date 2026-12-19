@@ -140,11 +140,11 @@ class StreamCapture:
         )
 
 
-def open_command_output_file(path: Path | None) -> io.TextIOWrapper | None:
+def open_command_output_file(path: Path | None) -> io.BufferedWriter | None:
     if path is None:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
-    return path.open("w")
+    return path.open("wb")
 
 
 def remaining_seconds(deadline: float | None) -> float | None:
@@ -175,30 +175,32 @@ def feed_command_stdin(
 def pump_command_stream(
     stream: io.BufferedReader | None,
     sink: StreamCapture,
-    output: io.TextIOWrapper | None,
+    output: io.BufferedWriter | None,
     output_errors: list[OSError],
 ) -> None:
     if stream is None:
         return
-    # Same decoding and newline translation as Popen(text=True).
+    # Only the text view decodes and normalizes newlines.
     decoder = io.IncrementalNewlineDecoder(
-        codecs.getincrementaldecoder(TEXT_ENCODING)(), translate=True
+        codecs.getincrementaldecoder(TEXT_ENCODING)(errors="replace"), translate=True
     )
     try:
         while True:
             data = os.read(stream.fileno(), PIPE_READ_BYTES)
+            if data:
+                output = copy_chunk_to_output(data, output, output_errors)
             chunk = decoder.decode(data, final=not data)
-            if not chunk and not data:
+            if chunk:
+                sink.add(chunk)
+            if not data:
                 break
-            sink.add(chunk)
-            output = copy_chunk_to_output(chunk, output, output_errors)
     finally:
         stream.close()
 
 
 def copy_chunk_to_output(
-    chunk: str, output: io.TextIOWrapper | None, output_errors: list[OSError]
-) -> io.TextIOWrapper | None:
+    chunk: bytes, output: io.BufferedWriter | None, output_errors: list[OSError]
+) -> io.BufferedWriter | None:
     """Write chunk to output; return None once output has failed so later chunks skip it."""
     if output is None:
         return None

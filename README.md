@@ -402,9 +402,9 @@ when the downstream command runs. `stdin_from(...)` remains as a legacy alias.
 Upstream non-zero exits do not raise by default; the downstream
 `CommandResult.upstream_results` tuple records upstream
 `stdout`, `stderr`, and `exit_code` evidence. `.output(path).run()` truncates the
-resolved path before process output begins and writes stdout incrementally while
-retaining the same text in the returned `CommandResult.stdout` when capture is
-enabled. `.spawn().wait()` keeps its completion-time file write behavior.
+resolved path before process output begins and writes stdout bytes unchanged as
+they arrive. Forwarded and captured text normalizes newlines and replaces invalid
+byte sequences with `�`. `.spawn().wait()` keeps its completion-time file write behavior.
 
 `.run()` keeps at most 64 Mi characters of each stream in memory. Beyond that,
 the stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned

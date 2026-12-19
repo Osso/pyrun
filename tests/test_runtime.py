@@ -1117,6 +1117,17 @@ d.cleanup()
         self.assertEqual(stderr_tee_result.stdout, "out\n")
         self.assertEqual(combined_tee_result.stdout, "out\nerr\n")
 
+    def test_command_builder_output_preserves_binary_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = b"\x1f\x8b\x08\x00\xff\r\nend"
+            builder = CommandBuilder(Session(cwd=Path(tmp)), sys.executable)(
+                "-c", f"import sys; sys.stdout.buffer.write({payload!r})"
+            )
+            result = builder.output("probe.gz").capture().run()
+            self.assertEqual(result.exit_code, 0)
+            self.assertEqual(Path(tmp, "probe.gz").read_bytes(), payload)
+            self.assertEqual(result.stdout, "\x1f\ufffd\x08\x00\ufffd\nend")
+
     def test_command_builder_output_grows_before_command_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(cwd=Path(tmp))

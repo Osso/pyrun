@@ -163,6 +163,10 @@ raise internally and are caught by `SessionStore.evaluate`, which returns a
 request execution, `tools.read_web`, HTTP downloads, and temporary file/directory
 create, write, and cleanup operations.
 
+In auto-approved UTF-8 sessions, Pyrun can use `/usr/bin/rg` for a supported
+[literal `os.walk` search](docs/specs/path-search.md#literal-oswalk-handoff-search).
+Unsupported forms run directly in Python. The public `rg` helpers are unchanged.
+
 ```python
 ctx.count = 1
 ctx.count += 1

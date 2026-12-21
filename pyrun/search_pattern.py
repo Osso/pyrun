@@ -4,7 +4,6 @@ import ast
 import builtins
 from itertools import product
 
-
 _WALK = """\
 for _root, _dirs, _files in os.walk(_base):
 {depth}    for _file in _files:

@@ -632,7 +632,9 @@ class SessionStore:
                 contextlib.redirect_stderr(stderr),
                 session_local_os_cwd(session),
             ):
-                value = evaluate_python(code, session.build_globals(pi_global))
+                value = evaluate_python(
+                    code, session.build_globals(pi_global), allow_rg=session.auto_approve
+                )
                 flush_streaming_consoles(stdout, stderr)
         except ApprovalRequired as exc:
             flush_streaming_consoles(stdout, stderr)

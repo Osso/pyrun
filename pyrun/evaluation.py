@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from typing import Any
 
+from .literal_search import accelerate_literal_search
 from .path_search import accelerate_path_searches
 
 DIRECT_PROCESS_MODULES = {"subprocess"}
@@ -93,17 +94,23 @@ def is_direct_os_process_call(name: str) -> bool:
     )
 
 
-def evaluate_python(code: str, globals_map: dict[str, Any]) -> Any:
+def evaluate_python(
+    code: str, globals_map: dict[str, Any], *, allow_rg: bool = False
+) -> Any:
     reject_direct_process_execution(code)
     try:
         compiled = compile(code, "<pyrun>", "eval")
     except SyntaxError:
-        return evaluate_statements(code, globals_map)
+        return evaluate_statements(code, globals_map, allow_rg=allow_rg)
     return eval(compiled, globals_map)  # noqa: S307 - prototype intentionally evaluates caller code.
 
 
-def evaluate_statements(code: str, globals_map: dict[str, Any]) -> Any:
+def evaluate_statements(
+    code: str, globals_map: dict[str, Any], *, allow_rg: bool = False
+) -> Any:
     module = ast.parse(code, mode="exec")
+    if allow_rg:
+        accelerate_literal_search(module, globals_map)
     accelerate_path_searches(module)
     if module.body and isinstance(module.body[-1], ast.Expr):
         return evaluate_exec_with_trailing_expr(module, globals_map)

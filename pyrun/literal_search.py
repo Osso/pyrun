@@ -9,7 +9,6 @@ from collections.abc import Iterator
 
 from .search_pattern import match_search
 
-
 RG = "/usr/bin/rg"
 
 
@@ -41,15 +40,12 @@ def file_batches(
 ) -> Iterator[list[bytes]]:
     # Reserve space for argv pointers and the pattern. Pass filenames as bytes:
     # paths can contain newlines and need not be valid UTF-8.
-    limit = os.sysconf("SC_ARG_MAX") // 2
+    limit = os.sysconf("SC_ARG_MAX") - 131072
     batch = []
     used = 0
     for root, dirs, files in os.walk(base):
-        if (
-            depth is not None
-            and root != base
-            and os.path.relpath(root, base).count(os.sep) == depth
-        ):
+        relative = os.path.relpath(root, base)
+        if depth is not None and relative != "." and relative.count(os.sep) == depth:
             dirs.clear()
         for name in files:
             if not name.endswith(suffixes):
@@ -64,7 +60,7 @@ def file_batches(
                 continue
             if not stat.S_ISREG(info.st_mode) or not os.access(path, os.R_OK):
                 continue
-            raw = os.fsencode(path)
+            raw = os.fsencode(os.path.join(relative, name))
             if batch and used + len(raw) + 9 > limit:
                 yield batch
                 batch = []
@@ -84,13 +80,12 @@ def search_files(
 ) -> dict[str, list[str]]:
     hits = {term: [] for term in terms}
     for batch in file_batches(base, suffixes, depth, size):
-        for term in hits:
+        for term, paths in hits.items():
             # One pattern per invocation lets rg stop at the first hit per file.
             result = subprocess.run(
                 [
                     RG,
                     "--no-config",
-                    "--no-mmap",
                     "--encoding",
                     "none",
                     "-Fal0",
@@ -99,7 +94,9 @@ def search_files(
                     "--",
                     *batch,
                 ],
+                cwd=base,
                 env={},
+                check=False,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
             )
@@ -107,8 +104,8 @@ def search_files(
                 continue
             result.check_returncode()
             matched = set(result.stdout.split(b"\0"))
-            hits[term].extend(
-                os.path.relpath(os.fsdecode(path), base)
+            paths.extend(
+                os.fsdecode(path).removeprefix("./")
                 for path in batch
                 if path in matched
             )

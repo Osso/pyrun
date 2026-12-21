@@ -7,6 +7,7 @@ import warnings
 from pathlib import Path
 
 from pyrun import SessionStore
+from pyrun.evaluation import evaluate_python
 
 TERMS = ("0x140596430", "cleanroom-27", "27f", "enableSourceLocationLookup")
 SUFFIXES = (".md", ".txt", ".json", ".log", ".yaml", ".csv")
@@ -68,8 +69,8 @@ class SearchAccelerationTests(unittest.TestCase):
             # Keep the unclosed open(...).read() from the submitted code.
             warnings.filterwarnings("ignore", "unclosed file", ResourceWarning)
             with contextlib.redirect_stdout(stdout):
-                exec(source, namespace)
-                expected = eval(trailing, namespace) if trailing is not None else None
+                # Direct evaluation has no permission to launch ripgrep.
+                expected = evaluate_python(source + (trailing or ""), namespace)
             result = SessionStore().evaluate(source + (trailing or ""))
 
         self.assertEqual(result["type"], "completed", result)

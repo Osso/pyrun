@@ -4,13 +4,15 @@ Pyrun exposes immediate `run.*` commands and configurable `cli.*` command builde
 
 ## What it must do
 
-- [x] `cli.*.run()` forwards stdout and stderr incrementally while the command runs and returns the integer exit code.
+- [x] `cli.*.run()` forwards stdout and stderr and returns the integer exit code.
+- [ ] Forward that output while the command runs. Today it arrives when the command ends.
 - [x] `cli.*.capture().run()` suppresses forwarded output and returns a `CommandResult`.
 - [x] Commands use a 300-second default timeout; `.timeout(None)` disables it. On POSIX, timeout cleanup terminates the command process group, including descendants that hold inherited output pipes.
 - [x] Default and captured builder executions remain available through `run.history()`.
 - [x] Builder configuration such as `.cwd()`, `.env()`, `.input()`, `.output()`, and `.timeout()` composes with explicit capture; `.output(path).run()` writes stdout bytes unchanged while the command runs. The text view normalizes newlines and replaces invalid byte sequences with `�`.
 - [x] Capture mode is visible when a configured builder is serialized.
 - [x] Explicit stdin is fed concurrently with stdout/stderr draining. An explicit timeout covers input delivery, process completion, and output draining, including inherited pipes held by same-process-group descendants on POSIX after the direct child exits.
+- [x] SIGTERM to the runner, as Pi sends for a cancelled call, first kills every command it started that still runs, then ends the runner. Tmux commands keep running. Test: `tests/test_jsonl.py::JsonlProtocolTests.test_sigterm_stops_commands_started_in_their_own_sessions`.
 
 ## How it works
 

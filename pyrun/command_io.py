@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,28 @@ def command_process_options() -> dict[str, Any]:
         return {"start_new_session": True}
     creation_flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     return {"creationflags": creation_flags} if creation_flags else {}
+
+
+_started_commands: weakref.WeakSet[subprocess.Popen[Any]] = weakref.WeakSet()
+
+
+def start_command_process(args: list[str], **options: Any) -> subprocess.Popen[Any]:
+    process = subprocess.Popen(args, **command_process_options(), **options)
+    _started_commands.add(process)
+    return process
+
+
+def stop_commands_on_sigterm() -> None:
+    """Commands run in their own sessions, so a signal to the runner's group misses them."""
+
+    def stop(signum: int, _frame: Any) -> None:
+        for process in list(_started_commands):
+            if process.poll() is None:
+                kill_command_process_group(process)
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+
+    signal.signal(signal.SIGTERM, stop)
 
 
 def kill_command_process_group(process: subprocess.Popen[Any]) -> bool:

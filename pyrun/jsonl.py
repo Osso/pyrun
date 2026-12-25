@@ -39,6 +39,7 @@ def main(
         error_stream.write("pyrun-jsonl expects JSONL on standard input.\n")
         return 0
 
+    command_io.stop_commands_on_sigterm()
     return run_jsonl(input_stream, output_stream, error_stream)
 
 

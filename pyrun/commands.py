@@ -15,8 +15,8 @@ from .command_io import (
     CommandResult,
     CommandStreamIO,
     _process_ids,
-    command_process_options,
     kill_command_process_group,
+    start_command_process,
 )
 from .data_helpers import serialize_delimited_rows, write_text_file
 from .tmux import spawn_tmux_command, validate_tmux_session_name
@@ -222,7 +222,7 @@ class CommandBuilder:
             if stdin is not None:
                 raise ValueError("tmux commands do not support composed stdin")
             return spawn_tmux_command(self, upstream_results)
-        process = subprocess.Popen(
+        process = start_command_process(
             [self.program, *self.args],
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -231,7 +231,6 @@ class CommandBuilder:
             cwd=self.working_dir or self.session.cwd,
             env=self._subprocess_env(),
             shell=False,
-            **command_process_options(),
         )
         return ProcessHandle(
             id=next(_process_ids),
@@ -283,7 +282,7 @@ class CommandBuilder:
     ) -> tuple[subprocess.CompletedProcess[str], OSError | None]:
         streams = CommandStreamIO(self.output_path, merge_stderr)
         try:
-            process = subprocess.Popen(
+            process = start_command_process(
                 [self.program, *self.args],
                 stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -291,7 +290,6 @@ class CommandBuilder:
                 cwd=self.working_dir or self.session.cwd,
                 env=self._subprocess_env(),
                 shell=False,
-                **command_process_options(),
             )
             deadline = None if timeout is None else time.monotonic() + timeout
             streams.start(process, stdin)

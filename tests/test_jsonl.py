@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,22 @@ from pyrun.runtime import SessionStore, StreamingConsole
 class InteractiveInput(io.StringIO):
     def isatty(self):
         return True
+
+
+def is_running(pid: int) -> bool:
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+    except FileNotFoundError:
+        return False
+    return stat.rpartition(") ")[2][0] != "Z"
+
+
+def wait_until(condition) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError("condition not met within 5 seconds")
+        time.sleep(0.02)
 
 
 class JsonlProtocolTests(unittest.TestCase):
@@ -705,6 +722,34 @@ class JsonlProtocolTests(unittest.TestCase):
             ],
         )
         self.assertEqual("".join(responses[2]["console"]).strip(), "b")
+
+    def test_sigterm_stops_commands_started_in_their_own_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp, "pids")
+            pid_file.touch()
+            code = f"""
+import threading
+command = cli.sh('-c', 'echo $$ >> {pid_file}; exec sleep 60')
+threading.Thread(target=command.run, daemon=True).start()
+command.spawn()
+command.run()
+"""
+            process = subprocess.Popen(
+                [sys.executable, "-m", "pyrun.jsonl"],
+                stdin=subprocess.PIPE,
+                text=True,
+                start_new_session=True,
+            )
+            self.addCleanup(process.stdin.close)
+            process.stdin.write(json.dumps({"code": code}) + "\n")
+            process.stdin.flush()
+            wait_until(lambda: len(pid_file.read_text().split()) == 3)
+            pids = [int(word) for word in pid_file.read_text().split()]
+
+            os.killpg(process.pid, signal.SIGTERM)
+
+            self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+            wait_until(lambda: not any(is_running(pid) for pid in pids))
 
     def test_pi_request_roundtrip_through_jsonl_subprocess(self):
         process = subprocess.Popen(

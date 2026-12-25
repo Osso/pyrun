@@ -157,6 +157,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(removed)
         self.assertFalse(missing)
 
+    def test_fs_glob_double_star_matches_every_directory_level(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a/b").mkdir(parents=True)
+            for name in ("top.txt", "a/one.txt", "a/b/two.txt"):
+                Path(tmp, name).write_text("x")
+            self.eval(f"host.cd({tmp!r})")
+            matches = self.eval("fs.glob('**/*.txt')")["value"]
+
+        self.assertEqual(matches, ["a/b/two.txt", "a/one.txt", "top.txt"])
+
     def test_pending_approval_fs_write_returns_needs_approval_without_creating_file(
         self,
     ):

@@ -577,7 +577,9 @@ class FileSystem:
         return True
 
     def glob(self, pattern: str) -> list[str]:
-        matches = glob_module.glob(pattern, root_dir=self._session.cwd)
+        matches = glob_module.glob(
+            pattern, root_dir=self._session.cwd, recursive=True
+        )
         return sorted(matches)
 
     def _resolve(self, path: str | os.PathLike[str]) -> Path:

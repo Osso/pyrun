@@ -292,6 +292,10 @@ def iter_rg_files(session: Session, paths: Any, options: dict[str, Any]) -> list
 def normalize_rg_paths(session: Session, paths: Any) -> list[Path]:
     if paths is None:
         return [session.cwd]
+    if isinstance(paths, dict):
+        raise TypeError(
+            "rg paths must be a path or a list of paths; pass options as options={...}"
+        )
     if isinstance(paths, (str, os.PathLike)):
         paths = [paths]
     return [resolve_session_path(session, path) for path in paths]

@@ -168,6 +168,22 @@ class RuntimeTests(unittest.TestCase):
 
         self.assertEqual(matches, ["a/b/two.txt", "a/one.txt", "top.txt"])
 
+    def test_fs_glob_double_star_does_not_enter_linked_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a/b").mkdir(parents=True)
+            Path(tmp, "a/b/f.txt").write_text("x")
+            Path(tmp, "a/b/up").symlink_to("..")
+            self.eval(f"host.cd({tmp!r})")
+            matches = self.eval("fs.glob('a/**/f.txt')")["value"]
+
+        self.assertEqual(matches, ["a/b/f.txt"])
+
+    def test_rg_refuses_options_given_as_paths(self):
+        result = self.eval("rg.search('x', {'glob': '*.py'})")
+
+        self.assertEqual(result["type"], "error")
+        self.assertIn("options={...}", result["error"])
+
     def test_pending_approval_fs_write_returns_needs_approval_without_creating_file(
         self,
     ):
@@ -2894,7 +2910,7 @@ class HttpTests(unittest.TestCase):
             "http.session({'timeout': 1})": "timeout",
             "sqlite.query(':memory:', 'select 1', {'params': []})": "params",
             "kubectl.get('pods', {'ns': 'prod'})": "ns",
-            "tools.ssh({'host': 'h', 'username': 'u'}).cli('id')": "username",
+            "tools.ssh({'host': 'h', 'username': 'u'})": "username",
             "tools.powershell('1', {'exe': 'x'})": "exe",
             "tools.git.build_commit({'subject': 's', 'dir': '.'})": "dir",
             "tools.git.status({'dir': '.'})": "dir",

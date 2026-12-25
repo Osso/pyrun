@@ -3,7 +3,6 @@ from __future__ import annotations
 import builtins
 import collections
 import contextlib
-import glob as glob_module
 import json
 import os
 import re
@@ -135,6 +134,7 @@ from .json_values import (
     tmux_process_handle_to_json,
     to_json_value,
 )
+from .path_glob import glob_paths
 from .pi_bridge import (
     CONSOLE_LINE_LIMIT,
     ConsoleWriter,
@@ -577,10 +577,7 @@ class FileSystem:
         return True
 
     def glob(self, pattern: str) -> list[str]:
-        matches = glob_module.glob(
-            pattern, root_dir=self._session.cwd, recursive=True
-        )
-        return sorted(matches)
+        return sorted(glob_paths(pattern, self._session.cwd))
 
     def _resolve(self, path: str | os.PathLike[str]) -> Path:
         candidate = Path(path).expanduser()

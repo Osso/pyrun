@@ -184,7 +184,7 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
 - `ctx`: persistent dict-like object with attribute access.
 - `host.cwd()`, `host.cd(path)`.
 - `fs.read(path)`, `fs.write(path, content)`, `fs.exists(path)`,
-  `fs.remove(path)`, `fs.glob(pattern)` (`**` matches all directory levels).
+  `fs.remove(path)`, `fs.glob(pattern)` (`**` matches all directory levels, without entering linked directories).
 - `fs.write_json(path, value, indent=2)`: writes JSON plus a trailing newline.
 - `fs.write_json_lines(path, values)` / `fs.write_jsonl(path, values)`: writes
   one JSON value per line.

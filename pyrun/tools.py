@@ -386,6 +386,9 @@ class BrowserTools:
 
 class SshTools:
     def __init__(self, session: Session, options: dict[str, Any]) -> None:
+        reject_unknown_options(
+            "tools.ssh", options, ("host", "user", "port", "password", "password_mode")
+        )
         self._session = session
         self._options = options
 

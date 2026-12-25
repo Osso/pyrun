@@ -542,9 +542,6 @@ def gh_builder(
 
 
 def ssh_base_args(options: dict[str, Any]) -> list[str]:
-    reject_unknown_options(
-        "tools.ssh", options, ("host", "user", "port", "password", "password_mode")
-    )
     host = options.get("host")
     if not host:
         raise ValueError("ssh host is required")

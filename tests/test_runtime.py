@@ -5,6 +5,7 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -2876,6 +2877,34 @@ class HttpTests(unittest.TestCase):
 
     def eval(self, code, session_id="default"):
         return self.store.evaluate(code, session_id=session_id)
+
+    def test_http_timeout_option_stops_a_silent_server(self):
+        with socket.create_server(("127.0.0.1", 0)) as silent:
+            url = f"http://127.0.0.1:{silent.getsockname()[1]}/"
+            result = self.eval(f"http.get({url!r}, {{'timeout': 0.2}}).run()")
+
+        self.assertEqual(result["type"], "error")
+        self.assertIn("timed out", result["error"])
+
+    def test_helpers_reject_unknown_option_names(self):
+        cases = {
+            "rg.search('x', ['.'], {'ignorecase': True})": "ignorecase",
+            "fd.files('.', {'extention': 'py'})": "extention",
+            f"http.get({self.base_url + '/json'!r}, {{'timeoutt': 1}})": "timeoutt",
+            "http.session({'timeout': 1})": "timeout",
+            "sqlite.query(':memory:', 'select 1', {'params': []})": "params",
+            "kubectl.get('pods', {'ns': 'prod'})": "ns",
+            "tools.ssh({'host': 'h', 'username': 'u'}).cli('id')": "username",
+            "tools.powershell('1', {'exe': 'x'})": "exe",
+            "tools.git.build_commit({'subject': 's', 'dir': '.'})": "dir",
+            "tools.git.status({'dir': '.'})": "dir",
+            "tools.file.replace('f', {'from': 'a', 'to': 'b', 'count': 1})": "count",
+        }
+        for code, name in cases.items():
+            with self.subTest(code=code):
+                result = self.eval(code)
+                self.assertEqual(result["type"], "error")
+                self.assertIn(f"option: {name} (supported:", result["error"])
 
     def test_http_get_run_text_json_bytes_and_headers(self):
         response = self.eval(f"http.get({self.base_url + '/json'!r}).run()")["value"]

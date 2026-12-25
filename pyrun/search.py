@@ -10,10 +10,34 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .options import reject_unknown_options
 from .session_paths import format_path, resolve_session_path
 
 if TYPE_CHECKING:
     from .runtime import Session
+
+
+FD_OPTIONS = (
+    "root",
+    "type",
+    "extension",
+    "max_depth",
+    "absolute_path",
+    "glob",
+    "hidden",
+    "exclude",
+    "ignored",
+)
+RG_OPTIONS = (
+    "fixed",
+    "ignore_case",
+    "files_with_matches",
+    "max_count",
+    "glob",
+    "context",
+    "hidden",
+    "json",
+)
 
 
 class FdNamespace:
@@ -49,6 +73,7 @@ class FdNamespace:
 
 
 def normalize_fd_options(options: dict[str, Any]) -> dict[str, Any]:
+    reject_unknown_options("fd", options, FD_OPTIONS)
     normalized = dict(options)
     if "ignored" in normalized:
         normalized.pop("ignored")
@@ -184,6 +209,7 @@ class SearchResult:
 
 
 def normalize_rg_options(options: dict[str, Any]) -> dict[str, Any]:
+    reject_unknown_options("rg", options, RG_OPTIONS)
     normalized = dict(options)
     if isinstance(normalized.get("glob"), str):
         normalized["glob"] = [normalized["glob"]]

@@ -10,10 +10,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from .options import reject_unknown_options
+
 if TYPE_CHECKING:
     from urllib.request import Request
 
     from .runtime import Session
+
+
+HTTP_REQUEST_OPTIONS = ("headers", "body", "json", "form", "timeout")
 
 
 class HttpNamespace:
@@ -67,6 +72,7 @@ class HttpClient:
 
     @classmethod
     def from_options(cls, session: Session, options: dict[str, Any]) -> HttpClient:
+        reject_unknown_options("http.session", options, ("base_url", "headers"))
         headers = {
             str(key): str(value) for key, value in options.get("headers", {}).items()
         }
@@ -136,6 +142,9 @@ class HttpRequestBuilder:
     url: str
     options: dict[str, Any]
 
+    def __post_init__(self) -> None:
+        reject_unknown_options("http", self.options, HTTP_REQUEST_OPTIONS)
+
     def run(self) -> HttpResponse:
         self.session.require_approval(
             "http.request",
@@ -146,7 +155,7 @@ class HttpRequestBuilder:
 
         request = build_url_request(self.method, self.url, self.options)
         try:
-            with urlopen(request) as response:
+            with urlopen(request, timeout=self.options.get("timeout")) as response:
                 return http_response_from(
                     response.status, response.headers.items(), response.read()
                 )

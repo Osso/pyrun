@@ -177,6 +177,7 @@ Available globals ([contract](docs/specs/evaluation-globals.md)):
 
 Evaluations may also use `from pi import *` to import these helper namespaces,
 including `cli`, without changing the optional `pi` bridge object.
+A helper raises `ValueError` for an unknown name in its options dictionary.
 
 - `json`: Python standard-library module, available without `import json` in every evaluation.
 - `Path` (`pathlib.Path`), `os`, `re`, `sys`, `time`, `collections`: also available without an import.
@@ -207,7 +208,8 @@ including `cli`, without changing the optional `pi` bridge object.
   handles with `cleanup()`. File handles also support `write`, `write_json`,
   `write_json_lines` / `write_jsonl`, `write_csv`, and `write_tsv`.
 - `http.request(method, url, options=None)` plus `http.get/post/put/patch/delete/head`.
-  Options support `headers`, raw `body`, `json`, and `form`. Builders expose
+  Options support `headers`, raw `body`, `json`, `form`, and `timeout` in
+  seconds (no limit by default). Builders expose
   `run()`, `text()`, `json()`, `bytes()`, and `to_file(path)`. Relative
   `to_file` paths resolve against the session cwd.
 - `http.session(options=None)`: returns a client with optional `base_url` and

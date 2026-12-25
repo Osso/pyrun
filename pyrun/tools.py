@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from .command_io import CommandResult
 from .commands import (
+    COMMIT_OPTIONS,
     CommandBuilder,
     append_commit_flags,
     append_options,
@@ -32,6 +33,7 @@ from .file_patch import (
     parse_patch_input,
     replace_text,
 )
+from .options import reject_unknown_options
 from .session_paths import approve_fs_write, resolve_session_path
 
 if TYPE_CHECKING:
@@ -58,10 +60,7 @@ def normalize_read_web_options(options: dict[str, Any] | None) -> dict[str, Any]
     if not isinstance(options, dict):
         raise TypeError("tools.read_web options must be a dictionary")
 
-    allowed = {"width", "timeout", "max_chars"}
-    unsupported = sorted(str(name) for name in options if name not in allowed)
-    if unsupported:
-        raise ValueError(f"unsupported tools.read_web option: {unsupported[0]}")
+    reject_unknown_options("tools.read_web", options, ("width", "timeout", "max_chars"))
 
     normalized = {"width": 120, "timeout": 30, "max_chars": 100_000, **options}
     normalized["width"] = positive_integer_option(normalized, "width")
@@ -190,6 +189,7 @@ class Tools:
         self, script: str, options: dict[str, Any] | None = None
     ) -> CommandBuilder:
         options = options or {}
+        reject_unknown_options("tools.powershell", options, ("executable",))
         executable = str(options.get("executable", "pwsh"))
         encoded = base64.b64encode(str(script).encode("utf-16le")).decode("ascii")
         return CommandBuilder(self._session, executable)(
@@ -248,7 +248,7 @@ class SqliteNamespace:
     ) -> Any:
         import sqlite3
 
-        del options
+        reject_unknown_options("sqlite.query", options, ("json",))
         target = resolve_session_path(self._session, database)
         target.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(target) as connection:
@@ -268,6 +268,11 @@ class KubectlNamespace:
         self, resource: str, options: dict[str, Any] | None = None
     ) -> CommandBuilder:
         options = options or {}
+        reject_unknown_options(
+            "kubectl.get",
+            options,
+            ("name", "namespace", "all_namespaces", "selector", "output"),
+        )
         args = ["get", str(resource)]
         if name := options.get("name"):
             args.append(str(name))
@@ -286,9 +291,11 @@ class GitTools:
         self._session = session
 
     def status(self, options: dict[str, Any] | None = None) -> str:
+        reject_unknown_options("tools.git.status", options, ("cwd", "repo"))
         return self._git_builder(options or {})("status", "--short", "--branch").text()
 
     def build_commit(self, options: dict[str, Any]) -> CommandBuilder:
+        reject_unknown_options("tools.git.commit", options, COMMIT_OPTIONS)
         subject = required_commit_subject(options)
         message = commit_message(subject, options)
         builder = self._git_builder(options)("commit", "--file", "-")
@@ -338,8 +345,7 @@ class TmuxTools:
     def command(self, *args: object) -> CommandBuilder:
         return CommandBuilder(self._session, "tmux")(*args)
 
-    def open(self, name: str, options: dict[str, Any] | None = None) -> CommandBuilder:
-        del options
+    def open(self, name: str) -> CommandBuilder:
         return self.command("new-session", "-d", "-s", name)
 
     def close(self, target: str) -> CommandBuilder:

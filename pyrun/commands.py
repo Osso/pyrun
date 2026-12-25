@@ -19,6 +19,7 @@ from .command_io import (
     start_command_process,
 )
 from .data_helpers import serialize_delimited_rows, write_text_file
+from .options import reject_unknown_options
 from .tmux import spawn_tmux_command, validate_tmux_session_name
 
 if TYPE_CHECKING:
@@ -467,21 +468,37 @@ def commit_message(subject: str, options: dict[str, Any]) -> str:
     return f"{subject}\n\n{body}\n" if body else f"{subject}\n"
 
 
+COMMIT_FLAGS = {
+    "amend": "--amend",
+    "no_edit": "--no-edit",
+    "noEdit": "--no-edit",
+    "allow_empty": "--allow-empty",
+    "allowEmpty": "--allow-empty",
+    "no_verify": "--no-verify",
+    "noVerify": "--no-verify",
+    "signoff": "--signoff",
+    "all": "--all",
+}
+COMMIT_OPTIONS = (
+    "subject",
+    "message",
+    "body",
+    "body_lines",
+    "bodyLines",
+    "paths",
+    "files",
+    "path",
+    "file",
+    "cwd",
+    "repo",
+    *COMMIT_FLAGS,
+)
+
+
 def append_commit_flags(
     builder: CommandBuilder, options: dict[str, Any]
 ) -> CommandBuilder:
-    flag_map = {
-        "amend": "--amend",
-        "no_edit": "--no-edit",
-        "noEdit": "--no-edit",
-        "allow_empty": "--allow-empty",
-        "allowEmpty": "--allow-empty",
-        "no_verify": "--no-verify",
-        "noVerify": "--no-verify",
-        "signoff": "--signoff",
-        "all": "--all",
-    }
-    for key, flag in flag_map.items():
+    for key, flag in COMMIT_FLAGS.items():
         if options.get(key):
             builder = builder(flag)
     return builder
@@ -525,6 +542,9 @@ def gh_builder(
 
 
 def ssh_base_args(options: dict[str, Any]) -> list[str]:
+    reject_unknown_options(
+        "tools.ssh", options, ("host", "user", "port", "password", "password_mode")
+    )
     host = options.get("host")
     if not host:
         raise ValueError("ssh host is required")

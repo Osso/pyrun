@@ -7,6 +7,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from .options import reject_unknown_options
+
 
 @dataclass(frozen=True)
 class FilePatch:
@@ -171,6 +173,9 @@ def ensure_expected_line(
 def normalize_replace_options(from_or_options: Any, to: str | None) -> dict[str, Any]:
     if isinstance(from_or_options, dict):
         options = dict(from_or_options)
+        reject_unknown_options(
+            "tools.file.replace", options, ("from", "to", "all", "occurrence")
+        )
     else:
         options = {"from": from_or_options, "to": to}
     if options.get("from") is None or options.get("to") is None:

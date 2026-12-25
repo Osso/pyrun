@@ -314,8 +314,9 @@ class CommandBuilder:
         completed, output_error = self._run_streaming(
             stdin, merge_stderr=False, timeout=timeout
         )
-        sys.stdout.write(completed.stdout)
-        sys.stdout.flush()
+        if self.output_path is None:
+            sys.stdout.write(completed.stdout)
+            sys.stdout.flush()
         sys.stderr.write(completed.stderr)
         sys.stderr.flush()
         if output_error is not None:

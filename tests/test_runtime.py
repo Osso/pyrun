@@ -684,6 +684,18 @@ d.cleanup()
         self.assertEqual(result["console"], ["123", "456"])
         self.assertEqual(result["value"], 0)
 
+    def test_cli_builder_run_with_output_path_shows_only_stderr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "out.txt")
+            result = self.eval(
+                "cli.python3('-c', 'import sys; print(123); print(456, file=sys.stderr)')"
+                f".output({str(path)!r}).run()"
+            )
+
+            self.assertEqual(result["console"], ["456"])
+            self.assertEqual(result["value"], 0)
+            self.assertEqual(path.read_text(), "123\n")
+
     def test_cli_builder_capture_suppresses_output_and_returns_result(self):
         result = self.eval(
             "cli.python3('-c', 'import sys; print(123); print(456, file=sys.stderr)').capture().run()"

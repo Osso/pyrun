@@ -641,8 +641,10 @@ class SessionStore:
             return evaluation_result(
                 "needs_approval", code, console_history, approval=exc.approval
             )
-        except Exception as exc:  # noqa: BLE001 - error is returned to JSONL caller.
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - error is returned to JSONL caller.
             flush_streaming_consoles(stdout, stderr)
+            if isinstance(exc, SystemExit) and exc.code in (None, 0):
+                return evaluation_result("completed", code, console_history, value=None)
             return evaluation_result("error", code, console_history, error=format_evaluation_error(exc))
         return evaluation_result(
             "completed", code, console_history, value=to_json_value(value)

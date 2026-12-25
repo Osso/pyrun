@@ -8,6 +8,8 @@ Pyrun supplies evaluation globals through `Session.build_globals()` in `pyrun/ru
 - [x] Expose `pathlib.Path` as `Path` and the `os`, `re`, `sys`, `time` and `collections` modules without an explicit import.
 - [x] Support JSON encoding and decoding across successive evaluations and separate sessions.
 - [x] Preserve `ctx` between named evaluations. The `pi` import hook must see current globals without keeping temporary objects alive until cyclic garbage collection.
+- [x] Reject direct process calls through the preloaded `os` as through an imported one.
+- [x] End only the evaluation on `sys.exit()`: no code or 0 completes with no value, any other code is an error. The runner keeps serving requests.
 - [x] Leave other import requirements unchanged.
 
 ## How it works
@@ -26,6 +28,7 @@ Pyrun supplies evaluation globals through `Session.build_globals()` in `pyrun/ru
 - `tests/test_jsonl.py::JsonlProtocolTests.test_json_is_preloaded_for_each_evaluation`
 - `tests/test_jsonl.py::JsonlProtocolTests.test_common_stdlib_names_are_preloaded`
 - `tests/test_jsonl.py::JsonlProtocolTests.test_undefined_name_error_has_error_prefix_and_exception_type`: other modules such as `shutil` still require an import.
+- `tests/test_jsonl.py::JsonlProtocolTests.test_sys_exit_returns_a_result_and_keeps_the_runner_alive`
 
 ## Known gaps (current cycle)
 

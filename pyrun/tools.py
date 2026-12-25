@@ -403,7 +403,7 @@ class SshTools:
             and self._options.get("password_mode", "plain") == "plain"
         ):
             program = "sshpass"
-            args = ["-p", str(self._options["password"]), *args]
+            args = ["-p", str(self._options["password"]), "ssh", *args]
         builder = CommandBuilder(self._session, program)(*args)
         if source is not None:
             builder = builder._copy(

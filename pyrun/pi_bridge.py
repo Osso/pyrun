@@ -79,10 +79,8 @@ class PiAgents:
     def spawn(self, params: Any) -> Any:
         return self._request_handler("agents.spawn", params)
 
-    def wait(self, params: Any) -> Any:
-        if isinstance(params, str):
-            params = {"agentId": params}
-        return self._request_handler("agents.wait", params)
+    def wait(self) -> Any:
+        return self._request_handler("agents.wait", None)
 
     def list(self, params: Any = None) -> Any:
         return self._request_handler("agents.list", params)

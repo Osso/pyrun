@@ -17,7 +17,7 @@ DIRECT_PROCESS_GUIDANCE = "Use run.<program>(*args) for routine command executio
 class DirectProcessExecutionVisitor(ast.NodeVisitor):
     def __init__(self) -> None:
         self.subprocess_aliases: set[str] = set()
-        self.os_aliases: set[str] = set()
+        self.os_aliases: set[str] = {"os"}  # preloaded global
         self.imported_process_functions: dict[str, str] = {}
         self.violations: list[str] = []
 

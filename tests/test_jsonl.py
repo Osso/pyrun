@@ -682,6 +682,30 @@ class JsonlProtocolTests(unittest.TestCase):
                         process.terminate()
                         process.wait(timeout=5)
 
+    def test_sys_exit_returns_a_result_and_keeps_the_runner_alive(self):
+        codes = ["print('a')\nsys.exit()", "sys.exit(0)", "print('b')\nsys.exit(3)", "sys.exit('stop')", "1 + 1"]
+        result = subprocess.run(
+            [sys.executable, "-m", "pyrun.jsonl"],
+            input="".join(json.dumps({"code": code}) + "\n" for code in codes),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        responses = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(
+            [(item["type"], item.get("value"), item.get("error")) for item in responses],
+            [
+                ("completed", None, None),
+                ("completed", None, None),
+                ("error", None, "Error: SystemExit: 3"),
+                ("error", None, "Error: SystemExit: stop"),
+                ("completed", 2, None),
+            ],
+        )
+        self.assertEqual("".join(responses[2]["console"]).strip(), "b")
+
     def test_pi_request_roundtrip_through_jsonl_subprocess(self):
         process = subprocess.Popen(
             [sys.executable, "-m", "pyrun.jsonl"],
@@ -696,7 +720,7 @@ class JsonlProtocolTests(unittest.TestCase):
             process.stdin.write(
                 json.dumps(
                     {
-                        "code": "pi.agents.wait('agent-1')",
+                        "code": "pi.agents.wait()",
                         "pi": {"footer": {"cwd": "/repo"}},
                         "pi_bridge": True,
                     }
@@ -712,7 +736,7 @@ class JsonlProtocolTests(unittest.TestCase):
                     "type": "pi_request",
                     "id": 1,
                     "method": "agents.wait",
-                    "params": {"agentId": "agent-1"},
+                    "params": None,
                 },
             )
 

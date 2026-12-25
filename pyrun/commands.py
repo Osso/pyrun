@@ -531,7 +531,7 @@ def ssh_base_args(options: dict[str, Any]) -> list[str]:
     if not host:
         raise ValueError("ssh host is required")
     destination = f"{options['user']}@{host}" if options.get("user") else str(host)
-    args = ["ssh"]
+    args = []
     if port := options.get("port"):
         args.extend(["-p", str(port)])
     args.append(destination)

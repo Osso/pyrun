@@ -377,6 +377,7 @@ subprocess.run(['python3', '-c', 'print(123)'])
                 "subprocess.run",
             ),
             "os system": ("import os\nos.system('python3 --version')", "os.system"),
+            "preloaded os": ("os.system('python3 --version')", "os.system"),
             "from os import spawn": (
                 "from os import spawnv\nspawnv(0, 'python3', ['python3'])",
                 "os.spawnv",
@@ -2299,6 +2300,14 @@ remote = tools.ssh({'host': 'server.test', 'user': 'alice', 'port': 2222, 'passw
             value[1]["args"],
             ["-p", "secret", "ssh", "-p", "2222", "alice@server.test", "--", "uptime"],
         )
+
+    def test_ssh_without_password_runs_ssh_directly(self):
+        value = self.eval(
+            "tools.ssh({'host': 'server.test', 'port': 2222}).cli('uptime')"
+        )["value"]
+
+        self.assertEqual(value["program"], "ssh")
+        self.assertEqual(value["args"], ["-p", "2222", "server.test", "--", "uptime"])
 
     def test_git_status_runs_in_temp_repo_and_commit_builder_validates_message(self):
         if not shutil.which("git"):

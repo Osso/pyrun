@@ -181,11 +181,13 @@ def start_daemon_thread(target: Any, args: tuple[Any, ...] = ()) -> threading.Th
 
 
 def feed_command_stdin(
-    pipe: io.BufferedWriter, stdin: str, input_errors: list[Exception]
+    pipe: io.BufferedWriter, stdin: str | bytes, input_errors: list[Exception]
 ) -> None:
     try:
         try:
-            pipe.write(stdin.encode(TEXT_ENCODING))
+            pipe.write(
+                stdin if isinstance(stdin, bytes) else stdin.encode(TEXT_ENCODING)
+            )
         finally:
             pipe.close()
     except BrokenPipeError:
@@ -262,7 +264,7 @@ class CommandStreamIO:
         self.stderr = StreamCapture("stderr")
         self.threads: list[threading.Thread] = []
 
-    def start(self, process: subprocess.Popen[bytes], stdin: str | None) -> None:
+    def start(self, process: subprocess.Popen[bytes], stdin: str | bytes | None) -> None:
         if process.stdout is not None:
             self._start(
                 pump_command_stream,

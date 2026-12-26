@@ -410,7 +410,8 @@ Upstream non-zero exits do not raise by default; the downstream
 `stdout`, `stderr`, and `exit_code` evidence. `.output(path).run()` truncates the
 resolved path before process output begins and writes stdout bytes unchanged as
 they arrive. The stdout goes only to the file; stderr still shows. Forwarded and captured text normalizes newlines and replaces invalid
-byte sequences with `�`. `.spawn().wait()` keeps its completion-time file write behavior.
+byte sequences with `�`. A stdout piped into another command, `bytes` input and
+`stdin_file` pass bytes unchanged. `.spawn().wait()` keeps its completion-time file write behavior.
 
 `.run()` keeps at most 64 Mi characters of each stream in memory. Beyond that,
 the stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned

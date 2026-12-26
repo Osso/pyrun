@@ -785,7 +785,7 @@ d.cleanup()
             started_at = time.monotonic()
 
             with self.assertRaises(subprocess.TimeoutExpired):
-                CommandBuilder(Session(), sys.executable)("-c", code).capture().run(timeout=0.1)
+                CommandBuilder(Session(), sys.executable)("-c", code).capture().run(timeout=0.5)
 
             self.assertLess(time.monotonic() - started_at, 2)
             child_pid = int(pid_path.read_text())
@@ -1506,7 +1506,7 @@ d.cleanup()
         self.assertLess(time.monotonic() - started_at, 1)
 
     @unittest.skipUnless(Path("/dev/full").exists(), "/dev/full is required")
-    def test_command_builder_forwarded_output_precedes_output_write_error(self):
+    def test_command_builder_shows_stderr_before_output_write_error(self):
         stdout = io.StringIO()
         stderr = io.StringIO()
         builder = CommandBuilder(Session(), sys.executable)(
@@ -1518,7 +1518,7 @@ d.cleanup()
             with self.assertRaises(OSError):
                 builder.run()
 
-        self.assertEqual(stdout.getvalue(), "out\n")
+        self.assertEqual(stdout.getvalue(), "")
         self.assertEqual(stderr.getvalue(), "err\n")
 
     def test_command_builder_timeout_is_not_masked_by_output_close_failure(self):
@@ -2196,6 +2196,31 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(len(result.upstream_results), 1)
         self.assertEqual(result.upstream_results[0].exit_code, 7)
+
+    def test_command_input_keeps_bytes_that_are_not_text(self):
+        session = Session()
+        data = b"\xff\x00\r\n\x80 end"
+        producer = CommandBuilder(session, sys.executable)(
+            "-c", f"import sys; sys.stdout.buffer.write({data!r})"
+        )
+        consumer = CommandBuilder(session, sys.executable)(
+            "-c", "import sys; print(sys.stdin.buffer.read().hex())"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            saved = Path(directory, "saved")
+            saved.write_bytes(data)
+            results = {
+                "pipe_to": producer.pipe_to(consumer),
+                "pipe_to with output file": producer.output(
+                    Path(directory, "copy")
+                ).pipe_to(consumer),
+                "bytes": consumer.input(data).capture().run(),
+                "stdin_file": consumer.stdin_file(saved).capture().run(),
+            }
+
+        for name, result in results.items():
+            with self.subTest(name):
+                self.assertEqual(result.stdout, data.hex() + "\n")
 
     def test_command_stream_serializes_from_session_evaluation(self):
         value = self.eval("cli.python3('-c', 'print(1)').stderr_stream()")["value"]

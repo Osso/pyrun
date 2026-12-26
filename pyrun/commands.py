@@ -6,12 +6,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .command_io import (
+    SPILL_DIR,
     CommandResult,
     CommandStreamIO,
     _process_ids,
@@ -52,7 +54,7 @@ class CommandBuilder:
     program: str
     args: tuple[str, ...] = ()
     working_dir: Path | None = None
-    stdin: str | None = None
+    stdin: str | bytes | None = None
     env_overrides: dict[str, str] = field(default_factory=dict)
     stdin_source: CommandStream | CommandResult | None = None
     inherit_env: bool = True
@@ -129,11 +131,11 @@ class CommandBuilder:
                 stdin=select_command_output(source, stream), stdin_source=source
             )
         if isinstance(source, bytes):
-            return self.stdin_text(source.decode())
+            return self._copy(stdin=source, stdin_source=None)
         return self.stdin_text(str(source))
 
     def stdin_file(self, path: str | os.PathLike[str]) -> CommandBuilder:
-        return self.stdin_text(self._resolve(path).read_text())
+        return self.stdin_from(self._resolve(path).read_bytes())
 
     def stdin_json(self, value: Any) -> CommandBuilder:
         return self.stdin_text(json.dumps(value) + "\n")
@@ -223,6 +225,8 @@ class CommandBuilder:
             if stdin is not None:
                 raise ValueError("tmux commands do not support composed stdin")
             return spawn_tmux_command(self, upstream_results)
+        if isinstance(stdin, bytes):
+            stdin = stdin.decode()
         process = start_command_process(
             [self.program, *self.args],
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
@@ -266,6 +270,15 @@ class CommandBuilder:
         assert isinstance(result, CommandResult)
         return result
 
+    def _run_for_stdout_bytes(self) -> tuple[bytes, CommandResult]:
+        """The captured text replaces invalid bytes; only the output file has them unchanged."""
+        if self.output_path is not None:
+            result = self._capture_run()
+            return self.output_path.read_bytes(), result
+        with tempfile.NamedTemporaryFile(prefix="pyrun-pipe-", dir=SPILL_DIR) as raw:
+            result = self._copy(output_path=Path(raw.name))._capture_run()
+            return raw.read(), result
+
     def _run_forwarded_result(self, timeout: float | None = None) -> CommandResult:
         self._require_approval()
         stdin, upstream_results = self._resolve_stdin()
@@ -279,7 +292,7 @@ class CommandBuilder:
         return result
 
     def _run_streaming(
-        self, stdin: str | None, merge_stderr: bool, timeout: float | None = None
+        self, stdin: str | bytes | None, merge_stderr: bool, timeout: float | None = None
     ) -> tuple[subprocess.CompletedProcess[str], OSError | None]:
         streams = CommandStreamIO(self.output_path, merge_stderr)
         try:
@@ -309,7 +322,7 @@ class CommandBuilder:
         return completed, output_error
 
     def _run_forwarded(
-        self, stdin: str | None, timeout: float | None = None
+        self, stdin: str | bytes | None, timeout: float | None = None
     ) -> subprocess.CompletedProcess[str]:
         completed, output_error = self._run_streaming(
             stdin, merge_stderr=False, timeout=timeout
@@ -334,12 +347,14 @@ class CommandBuilder:
             },
         )
 
-    def _resolve_stdin(self) -> tuple[str | None, tuple[CommandResult, ...]]:
+    def _resolve_stdin(self) -> tuple[str | bytes | None, tuple[CommandResult, ...]]:
         if isinstance(self.stdin_source, CommandStream):
-            upstream = self.stdin_source.builder._capture_run()
-            return select_command_output(upstream, self.stdin_source.stream), (
-                upstream,
-            )
+            builder = self.stdin_source.builder
+            if self.stdin_source.stream == "stderr":
+                upstream = builder._capture_run()
+                return upstream.stderr, (upstream,)
+            stdout, upstream = builder._run_for_stdout_bytes()
+            return stdout, (upstream,)
         if isinstance(self.stdin_source, CommandResult):
             return self.stdin, (self.stdin_source,)
         return self.stdin, ()

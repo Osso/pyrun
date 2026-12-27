@@ -2050,6 +2050,28 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
         self.assertTrue(killed)
         self.assertNotEqual(killed_result.exit_code, 0)
 
+    def test_spawn_drains_pipes_and_writes_output_before_wait(self):
+        code = (
+            "import os, sys, time; os.write(1, b'start\\n'); "
+            "sys.stderr.write('x' * 400000); sys.stderr.flush(); "
+            "os.write(1, b'end\\n'); time.sleep(30)"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "out.log"
+            handle = CommandBuilder(Session(), sys.executable)("-c", code).output(path).spawn()
+            try:
+                deadline = time.monotonic() + 10
+                while path.read_bytes() != b"start\nend\n" and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertEqual(path.read_bytes(), b"start\nend\n")
+                self.assertIsNone(handle.process.poll())
+            finally:
+                handle.kill()
+            result = handle.wait(timeout=5)
+
+        self.assertEqual(result.stdout, "start\nend\n")
+        self.assertEqual(len(result.stderr), 400000)
+
     def test_command_builder_run_accepts_timeout(self):
         result = CommandBuilder(Session(), sys.executable)(
             "-c",

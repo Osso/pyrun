@@ -225,28 +225,35 @@ class CommandBuilder:
             if stdin is not None:
                 raise ValueError("tmux commands do not support composed stdin")
             return spawn_tmux_command(self, upstream_results)
-        if isinstance(stdin, bytes):
-            stdin = stdin.decode()
-        process = start_command_process(
-            [self.program, *self.args],
-            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=self.working_dir or self.session.cwd,
-            env=self._subprocess_env(),
-            shell=False,
-        )
+        streams = CommandStreamIO(self.output_path, merge_stderr=False)
+        try:
+            process = self._start_process(stdin, merge_stderr=False)
+        except BaseException as exc:
+            streams.close(exc)
+            raise
+        streams.start(process, stdin)
         return ProcessHandle(
             id=next(_process_ids),
             pid=process.pid,
             program=self.program,
             args=self.args,
-            stdin=stdin,
             process=process,
+            streams=streams,
             upstream_results=upstream_results,
             timeout_seconds=self.timeout_seconds,
-            output_path=self.output_path,
+        )
+
+    def _start_process(
+        self, stdin: str | bytes | None, merge_stderr: bool
+    ) -> subprocess.Popen[bytes]:
+        return start_command_process(
+            [self.program, *self.args],
+            stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+            cwd=self.working_dir or self.session.cwd,
+            env=self._subprocess_env(),
+            shell=False,
         )
 
     def _run(self, merge_stderr: bool, timeout: float | None = None) -> CommandResult:
@@ -296,15 +303,7 @@ class CommandBuilder:
     ) -> tuple[subprocess.CompletedProcess[str], OSError | None]:
         streams = CommandStreamIO(self.output_path, merge_stderr)
         try:
-            process = start_command_process(
-                [self.program, *self.args],
-                stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
-                cwd=self.working_dir or self.session.cwd,
-                env=self._subprocess_env(),
-                shell=False,
-            )
+            process = self._start_process(stdin, merge_stderr)
             deadline = None if timeout is None else time.monotonic() + timeout
             streams.start(process, stdin)
             command = [self.program, *self.args]
@@ -400,47 +399,36 @@ class ProcessHandle:
     pid: int
     program: str
     args: tuple[str, ...]
-    stdin: str | None
-    process: subprocess.Popen[str]
+    process: subprocess.Popen[bytes]
+    streams: CommandStreamIO
     upstream_results: tuple[CommandResult, ...] = ()
     timeout_seconds: float | None = None
-    output_path: Path | None = None
     _result: CommandResult | None = None
 
     def wait(self, timeout: float | None = None) -> CommandResult:
         if self._result is not None:
             return self._result
         effective_timeout = self.timeout_seconds if timeout is None else timeout
-        try:
-            stdout, stderr = self.process.communicate(
-                input=self.stdin,
-                timeout=effective_timeout,
-            )
-        except subprocess.TimeoutExpired as exc:
-            kill_command_process_group(self.process)
-            stdout, stderr = self.process.communicate()
-            self._store_result(stdout, stderr)
-            raise subprocess.TimeoutExpired(
-                [self.program, *self.args],
-                exc.timeout,
-                output=stdout,
-                stderr=stderr,
-            ) from exc
-        return self._store_result(stdout, stderr)
-
-    def _store_result(self, stdout: str, stderr: str) -> CommandResult:
-        self._result = CommandResult(
-            stdout=stdout,
-            stderr=stderr,
-            exit_code=self.process.returncode,
-            upstream_results=self.upstream_results,
+        deadline = (
+            None if effective_timeout is None else time.monotonic() + effective_timeout
         )
-        self._write_output()
+        try:
+            self.streams.wait(
+                self.process, [self.program, *self.args], effective_timeout, deadline
+            )
+        finally:
+            self._result = CommandResult(
+                stdout=self.streams.stdout.text(),
+                stderr=self.streams.stderr_text(),
+                exit_code=self.process.returncode,
+                upstream_results=self.upstream_results,
+            )
+            output_error = self.streams.close(sys.exception())
+        if self.streams.input_errors:
+            raise self.streams.input_errors[0]
+        if output_error is not None:
+            raise output_error
         return self._result
-
-    def _write_output(self) -> None:
-        if self.output_path is not None and self._result is not None:
-            write_text_file(self.output_path, self._result.stdout)
 
     def kill(self) -> bool:
         return kill_command_process_group(self.process)

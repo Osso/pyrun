@@ -12,6 +12,7 @@ Pyrun exposes immediate `run.*` commands and configurable `cli.*` command builde
 - [x] Builder configuration such as `.cwd()`, `.env()`, `.input()`, `.output()`, and `.timeout()` composes with explicit capture; `.output(path).run()` writes stdout bytes unchanged while the command runs. The text view normalizes newlines and replaces invalid byte sequences with `�`. `.pipe_to()`, `.input(builder)`, `bytes` input and `.stdin_file()` pass stdout or file bytes unchanged to the next command.
 - [x] Capture mode is visible when a configured builder is serialized.
 - [x] Explicit stdin is fed concurrently with stdout/stderr draining. An explicit timeout covers input delivery, process completion, and output draining, including inherited pipes held by same-process-group descendants on POSIX after the direct child exits.
+- [x] `.spawn()` drains stdout and stderr and feeds stdin from the start, so the command does not block before `.wait()`; `.output(path)` gets the stdout bytes while the command runs. Test: `tests/test_runtime.py`, `test_spawn_drains_pipes_and_writes_output_before_wait`.
 - [x] SIGTERM to the runner, as Pi sends for a cancelled call, first kills every command it started that still runs, then ends the runner. Tmux commands keep running. Test: `tests/test_jsonl.py::JsonlProtocolTests.test_sigterm_stops_commands_started_in_their_own_sessions`.
 
 ## How it works

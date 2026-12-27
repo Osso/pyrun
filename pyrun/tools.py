@@ -407,12 +407,15 @@ class SshTools:
     ) -> CommandBuilder:
         args = ssh_base_args(self._options) + ["--", *remote_args]
         program = "ssh"
+        password_env = {}
         if (
             self._options.get("password")
             and self._options.get("password_mode", "plain") == "plain"
         ):
             program = "sshpass"
-            args = ["-p", str(self._options["password"]), "ssh", *args]
+            # Not `-p`: other users can read the arguments of a process.
+            args = ["-e", "ssh", *args]
+            password_env = {"SSHPASS": str(self._options["password"])}
         builder = CommandBuilder(self._session, program)(*args)
         if source is not None:
             builder = builder._copy(
@@ -424,7 +427,7 @@ class SshTools:
                 timeout_seconds=source.timeout_seconds,
                 output_path=source.output_path,
             )
-        return builder
+        return builder.env(password_env)
 
 
 class TempNamespace:

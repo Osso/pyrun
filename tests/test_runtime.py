@@ -2363,16 +2363,18 @@ remote = tools.ssh({'host': 'server.test', 'user': 'alice', 'port': 2222, 'passw
 [
     remote.run(cli.echo('hello')),
     remote.cli('uptime'),
+    remote.run(cli.echo('hello').env({'A': 'b'})),
 ]
 """
         value = self.eval(code)["value"]
 
+        self.assertEqual(value[0]["env"], {"SSHPASS": "secret"})
+        self.assertEqual(value[2]["env"], {"A": "b", "SSHPASS": "secret"})
         self.assertEqual(value[0]["program"], "sshpass")
         self.assertEqual(
             value[0]["args"],
             [
-                "-p",
-                "secret",
+                "-e",
                 "ssh",
                 "-p",
                 "2222",
@@ -2384,7 +2386,7 @@ remote = tools.ssh({'host': 'server.test', 'user': 'alice', 'port': 2222, 'passw
         )
         self.assertEqual(
             value[1]["args"],
-            ["-p", "secret", "ssh", "-p", "2222", "alice@server.test", "--", "uptime"],
+            ["-e", "ssh", "-p", "2222", "alice@server.test", "--", "uptime"],
         )
 
     def test_ssh_without_password_runs_ssh_directly(self):

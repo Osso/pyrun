@@ -259,7 +259,7 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
   `{'executable': 'powershell'}` or another executable to override `pwsh`.
 - `tools.ssh(options=None)`: returns an SSH helper with `run(command_builder)`
   and `cli(command_builder_or_string)`. It builds argv-style `ssh` commands,
-  optionally via `sshpass -p` for `password_mode='plain'`; it does not execute
+  optionally via `sshpass -e` for `password_mode='plain'`; it does not execute
   unless the returned builder is run.
 - `tools.browser`: command-builder wrappers around `browser-cli`: `open(url)`,
   `get(name)`, `snapshot(options=None)`, `exceptions(options=None)`, and

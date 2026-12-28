@@ -180,7 +180,7 @@ including `cli`, without changing the optional `pi` bridge object.
 A helper raises `ValueError` for an unknown name in its options dictionary.
 
 - `json`: Python standard-library module, available without `import json` in every evaluation.
-- `Path` (`pathlib.Path`), `os`, `re`, `sys`, `time`, `collections`: also available without an import.
+- `Path` (`pathlib.Path`), `os`, `re`, `sys`, `time`, `collections`, `difflib`, `glob`, `hashlib`, `shutil`, `struct`: also available without an import.
 - `ctx`: persistent dict-like object with attribute access.
 - `host.cwd()`, `host.cd(path)`.
 - `fs.read(path)`, `fs.write(path, content)`, `fs.exists(path)`,

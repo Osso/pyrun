@@ -3,9 +3,14 @@ from __future__ import annotations
 import builtins
 import collections
 import contextlib
+import difflib
+import glob
+import hashlib
 import json
 import os
 import re
+import shutil
+import struct
 import sys
 import time
 import types
@@ -450,6 +455,11 @@ class Session:
                 "sys": sys,
                 "time": time,
                 "collections": collections,
+                "difflib": difflib,
+                "glob": glob,
+                "hashlib": hashlib,
+                "shutil": shutil,
+                "struct": struct,
                 "ctx": self.ctx,
                 "host": host,
                 "fs": fs,

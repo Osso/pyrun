@@ -162,6 +162,19 @@ class JsonlProtocolTests(unittest.TestCase):
         self.assertEqual(result["type"], "completed")
         self.assertEqual(result["value"], ["b", "/", "aya", True, True, 2])
 
+    def test_modules_that_agents_use_without_an_import_are_preloaded(self):
+        code = (
+            "[glob.glob('/et[c]'), hashlib.sha256(b'').hexdigest()[:4], "
+            "shutil.which('no-such-program'), struct.pack('>H', 258).hex(), "
+            "difflib.get_close_matches('ab', ['abc'])]"
+        )
+        for source in (code, "import glob, struct\n" + code):
+            result = self.handle(json.dumps({"code": source}))
+            self.assertEqual(result["type"], "completed")
+            self.assertEqual(
+                result["value"], [["/etc"], "e3b0", None, "0102", ["abc"]]
+            )
+
     def test_yaml_is_available_to_evaluations(self):
         result = self.handle(
             json.dumps({"code": "import yaml\nyaml.safe_load('enabled: true')"})

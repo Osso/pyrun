@@ -80,9 +80,13 @@ class CommandBuilder:
         return self.cwd(cwd)
 
     def env(
-        self, name_or_values: str | dict[Any, Any], value: object | None = None
+        self,
+        name_or_values: str | dict[Any, Any] | None = None,
+        value: object | None = None,
+        /,
+        **values: object,
     ) -> CommandBuilder:
-        updates = normalize_env_updates(name_or_values, value)
+        updates = normalize_env_updates(name_or_values, value, values)
         return self._copy(env_overrides={**self.env_overrides, **updates})
 
     def env_inherit(self, enabled: bool) -> CommandBuilder:
@@ -444,13 +448,20 @@ class ProcessHandle:
 
 
 def normalize_env_updates(
-    name_or_values: str | dict[Any, Any], value: object | None
+    name_or_values: str | dict[Any, Any] | None,
+    value: object | None,
+    values: dict[str, object],
 ) -> dict[str, str]:
+    updates = {str(key): str(item) for key, item in values.items()}
+    if name_or_values is None:
+        if not updates:
+            raise ValueError("env requires a name and value, a dict, or keywords")
+        return updates
     if isinstance(name_or_values, dict):
-        return {str(key): str(item) for key, item in name_or_values.items()}
+        return {str(key): str(item) for key, item in name_or_values.items()} | updates
     if value is None:
         raise ValueError("env requires a value when name is provided")
-    return {str(name_or_values): str(value)}
+    return {str(name_or_values): str(value)} | updates
 
 
 def required_commit_subject(options: dict[str, Any]) -> str:

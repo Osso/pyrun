@@ -1012,6 +1012,15 @@ d.cleanup()
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(inherited.stdout, "True\n")
 
+    def test_command_builder_env_accepts_keywords(self):
+        printenv = CommandBuilder(Session(), "printenv")("A", "B")
+
+        self.assertEqual(printenv.env(A="1", B=2).text(), "1\n2\n")
+        self.assertEqual(printenv.env({"A": "0", "B": "2"}, A="1").text(), "1\n2\n")
+        self.assertEqual(printenv.env("A", "1").env(B="2").text(), "1\n2\n")
+        with self.assertRaisesRegex(ValueError, "or keywords"):
+            printenv.env()
+
     def test_command_builder_env_clear_removes_parent_environment(self):
         key = "PYRUN_TEST_ENV_CLEAR_UNIQUE"
         old_value = os.environ.get(key)

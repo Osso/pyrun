@@ -309,7 +309,8 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
   attribute access, so `dir(run)` may be empty even when `run.niri(...)` or
   another command works.
 - `cli.<program>(*args)`: configurable command-builder helper. Use chain methods
-  such as `.cwd(path)`, `.input(source)`, `.output(path)`, `.env(...)`, and
+  such as `.cwd(path)`, `.input(source)`, `.output(path)`, `.env(NAME="value")`
+  (also `.env("NAME", "value")` or `.env({...})`), and
   `.timeout(seconds)`. `.run()` forwards stdout/stderr, records the result in
   `run.history()`, and returns the integer exit code. Commands time out after 300
   seconds by default; use `.timeout(None)` to disable the timeout. On POSIX,

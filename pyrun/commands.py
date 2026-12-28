@@ -159,7 +159,6 @@ class CommandBuilder:
             result = self._run(merge_stderr=False, timeout=effective_timeout)
         else:
             result = self._run_forwarded_result(timeout=effective_timeout)
-        self._record_result(result)
         return result if self.capture_result else result.exit_code
 
     def pipe_to(
@@ -187,7 +186,6 @@ class CommandBuilder:
 
     def combined_text(self, timeout: float | None = None) -> str:
         result = self._run(merge_stderr=True, timeout=self._effective_timeout(timeout))
-        self._record_result(result)
         return result.stdout
 
     def stderr_to_file(self, path: str | os.PathLike[str]) -> CommandResult:
@@ -203,7 +201,6 @@ class CommandBuilder:
         result = self._copy(output_path=None)._run(
             merge_stderr=True, timeout=self._effective_timeout(timeout)
         )
-        self._record_result(result)
         if self.output_path is not None:
             write_text_file(self.output_path, result.stdout)
         write_text_file(self._resolve(path), result.stdout)
@@ -383,9 +380,6 @@ class CommandBuilder:
         }
         values.update(changes)
         return CommandBuilder(**values)
-
-    def _record_result(self, result: CommandResult) -> None:
-        self.session.command_history.append(result)
 
     def _effective_timeout(self, timeout: float | None) -> float | None:
         return self.timeout_seconds if timeout is None else timeout
@@ -602,15 +596,6 @@ class CommandNamespace:
         else:
             builder = CommandBuilder(self._session, str(program))(*args)
         return builder
-
-    def history(self) -> list[CommandResult]:
-        return list(self._session.command_history)
-
-    def last(self, index: int = -1) -> CommandResult:
-        try:
-            return self._session.command_history[index]
-        except IndexError as exc:
-            raise IndexError("no previous command results are available") from exc
 
 
 class ImmediateCommand:

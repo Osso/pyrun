@@ -439,7 +439,6 @@ class Session:
     ctx: AttrDict = field(default_factory=AttrDict)
     auto_approve: bool = True
     approval_counter: int = 0
-    command_history: list[CommandResult] = field(default_factory=list)
 
     def build_globals(self, pi: Any | None = None) -> dict[str, Any]:
         host = Host(self)

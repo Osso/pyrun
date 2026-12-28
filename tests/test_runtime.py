@@ -707,15 +707,17 @@ d.cleanup()
             {"stdout": "123\n", "stderr": "456\n", "exit_code": 0, "upstream_results": []},
         )
 
-    def test_cli_builder_runs_are_available_in_command_history(self):
-        self.eval("cli.python3('-c', 'print(123)').run()")
-        self.eval("cli.python3('-c', 'print(456)').capture().run()")
-
-        history = self.eval(
-            "[(result.stdout, result.stderr, result.exit_code) for result in run.history()]"
-        )["value"]
-
-        self.assertEqual(history, [["123\n", "", 0], ["456\n", "", 0]])
+    def test_output_of_finished_commands_does_not_stay_in_memory(self):
+        code = """
+import re
+def rss():
+    return int(re.search(r'VmRSS:\\s+([0-9]+)', Path('/proc/self/status').read_text()).group(1)) // 1024
+start = rss()
+for _ in range(10):
+    size = len(cli.head('-c', str(20 << 20), '/dev/zero').capture().run().stdout)
+[size, rss() - start < 100]
+"""
+        self.assertEqual(self.eval(code)["value"], [20 << 20, True])
 
     def test_cli_capture_helpers_execute_without_forwarding(self):
         text_result = self.eval("cli.python3('-c', 'print(456)').text()")
@@ -854,13 +856,6 @@ d.cleanup()
         self.assertEqual(result["console"][0], "line-5")
         self.assertEqual(result["console"][-1], "line-304")
         self.assertEqual(result["value"], 0)
-
-    def test_run_namespace_keeps_full_previous_run_logs(self):
-        self.eval("run.python3('-c', 'print(\"saved-out\")')")
-
-        result = self.eval("run.last().stdout")
-
-        self.assertEqual(result["value"], "saved-out\n")
 
     def test_command_result_helpers(self):
         lines = self.eval("cli.python3('-c', 'print(1); print(2)').lines()")["value"]

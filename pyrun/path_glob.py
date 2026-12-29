@@ -16,6 +16,7 @@ def glob_paths(pattern: str, root: str | os.PathLike[str]) -> set[str]:
     prefix = "/".join([*parts[:index], ""])
     rest = parts[index + 1 :]
     bases = glob_paths(prefix, root) if prefix.strip("/") else {prefix}
+    bases = {base for base in bases if not is_wildcard_link(root, parts[:index], base)}
     matches: set[str] = set()
     for base in bases:
         for directory, names in walk_visible(os.path.join(root, base), base):
@@ -28,6 +29,18 @@ def glob_paths(pattern: str, root: str | os.PathLike[str]) -> set[str]:
                 matches.update(directory + name for name in names)
                 matches.add(base)
     return matches - {""}
+
+
+def is_wildcard_link(
+    root: str | os.PathLike[str], parts: list[str], base: str
+) -> bool:
+    """Whether a wildcard of ``parts`` matched a link in ``base``."""
+    names = base.split("/")
+    return any(
+        any(char in part for char in "*?[")
+        and os.path.islink(os.path.join(root, "/".join(names[: index + 1])))
+        for index, part in enumerate(parts)
+    )
 
 
 def walk_visible(top: str, base: str) -> Iterator[tuple[str, list[str]]]:

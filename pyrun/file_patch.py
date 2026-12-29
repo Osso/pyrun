@@ -50,7 +50,9 @@ def parse_file_patches(patch_text: str) -> list[FilePatch]:
         path, is_new = choose_patch_target(old_path, new_path)
         index += 1
         hunk_lines: list[str] = []
-        while index < len(lines) and not lines[index].startswith(("--- ", "diff --git ")):
+        while index < len(lines) and not lines[index].startswith(
+            ("--- ", "diff --git ")
+        ):
             hunk_lines.append(lines[index])
             index += 1
         patches.append(FilePatch(path, parse_hunks("".join(hunk_lines)), is_new))

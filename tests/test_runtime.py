@@ -705,6 +705,18 @@ helper_using_subprocess.run_child()
         self.assertEqual(result["type"], "completed", result)
         self.assertEqual(texts, ["one\n", "two\n"])
 
+    def test_fs_glob_does_not_recurse_into_a_linked_directory_matched_by_a_wildcard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            Path(tmp, "outside", "sub").mkdir(parents=True)
+            Path(tmp, "outside", "sub", "a.txt").write_text("")
+            Path(tmp, "root").mkdir()
+            Path(tmp, "root", "link").symlink_to(Path(tmp, "outside"))
+            self.eval("host.cd('root')")
+            found = self.eval("[fs.glob('*/**/*.txt'), fs.glob('**/*/**/*.txt'), fs.glob('link/**/*.txt')]")["value"]
+
+        self.assertEqual(found, [[], [], ["link/sub/a.txt"]])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

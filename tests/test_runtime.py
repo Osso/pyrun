@@ -158,6 +158,16 @@ class RuntimeTests(unittest.TestCase):
         self.assertTrue(removed)
         self.assertFalse(missing)
 
+    def test_fs_remove_deletes_a_link_and_keeps_its_target(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "target.txt").write_text("keep")
+            Path(tmp, "link").symlink_to("target.txt")
+            Path(tmp, "broken").symlink_to("absent")
+            self.eval(f"host.cd({tmp!r})")
+            self.eval("fs.remove('link')\nfs.remove('broken')")
+
+            self.assertEqual(os.listdir(tmp), ["target.txt"])
+
     def test_fs_glob_double_star_matches_every_directory_level(self):
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "a/b").mkdir(parents=True)

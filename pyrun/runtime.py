@@ -578,7 +578,9 @@ class FileSystem:
         return self._resolve(path).exists()
 
     def remove(self, path: str | os.PathLike[str]) -> bool:
-        target = self._resolve(path)
+        entry = self._session.cwd / Path(path).expanduser()
+        # Only the parent is resolved: a link itself is removed, not its target.
+        target = entry.parent.resolve() / entry.name
         self._session.require_approval(
             "fs.remove", f"Remove {target}", {"path": str(target)}
         )

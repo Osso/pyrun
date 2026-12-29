@@ -180,6 +180,14 @@ class PiCommands:
         return self._request_handler("commands.run", {"name": name, "args": args})
 
 
+class PiSessions:
+    def __init__(self, request_handler: PiRequestHandler) -> None:
+        self._request_handler = request_handler
+
+    def resume(self, params: Any) -> Any:
+        return self._request_handler("sessions.resume", params)
+
+
 class PiBridge:
     def __init__(self, snapshot: Any, request_handler: PiRequestHandler) -> None:
         footer = snapshot.get("footer") if isinstance(snapshot, dict) else None
@@ -189,6 +197,7 @@ class PiBridge:
         self.models = PiModels(request_handler)
         self.tools = PiTools(request_handler)
         self.commands = PiCommands(request_handler)
+        self.sessions = PiSessions(request_handler)
         self._request_handler = request_handler
 
     def compact(self, params: Any = None) -> Any:

@@ -651,6 +651,11 @@ class JsonlProtocolTests(unittest.TestCase):
                 {"toAgentId": "main", "body": "hello"},
             ),
             (
+                "pi.sessions.resume({'id': 's1'})",
+                "sessions.resume",
+                {"id": "s1"},
+            ),
+            (
                 "pi.agents.steer('agent-1', 'continue')",
                 "agents.steer",
                 {

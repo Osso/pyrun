@@ -183,6 +183,8 @@ class Tools:
             inherit_env=command.inherit_env,
             timeout_seconds=command.timeout_seconds,
             output_path=command.output_path,
+            file_targets=command.file_targets,
+            file_command=command.file_command,
         )
 
     def powershell(
@@ -428,6 +430,8 @@ class SshTools:
                 inherit_env=source.inherit_env,
                 timeout_seconds=source.timeout_seconds,
                 output_path=source.output_path,
+                file_targets=source.file_targets,
+                file_command=source.file_command,
             )
         return builder.env(password_env)
 

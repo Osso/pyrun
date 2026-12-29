@@ -45,6 +45,7 @@ from .commands import (
     CommandBuilder,
     CommandNamespace,
     CommandStream,
+    FileCommand,
     ImmediateCommand,
     ProcessHandle,
     append_commit_flags,
@@ -56,6 +57,7 @@ from .commands import (
     required_commit_subject,
     select_command_output,
     ssh_base_args,
+    unstarted_text,
     validate_command_stream_name,
 )
 from .data_helpers import (
@@ -440,6 +442,8 @@ class Session:
     ctx: AttrDict = field(default_factory=AttrDict)
     auto_approve: bool = True
     approval_counter: int = 0
+    # The commands of the present evaluation with a method such as tee().
+    file_commands: list[FileCommand] = field(default_factory=list)
 
     def build_globals(self, pi: Any | None = None) -> dict[str, Any]:
         host = Host(self)
@@ -645,6 +649,7 @@ class SessionStore:
         console_writer: ConsoleWriter | None = None,
     ) -> dict[str, Any]:
         session = self._session(session_id)
+        session.file_commands.clear()
         console_history: list[str] = []
         stdout, stderr = build_streaming_consoles(console_history, console_writer)
         pi_global = self._build_pi_global(pi, pi_bridge, pi_request_handler)
@@ -658,6 +663,8 @@ class SessionStore:
                 value = evaluate_python(
                     code, session.build_globals(pi_global), allow_rg=session.auto_approve
                 )
+                if unstarted := unstarted_text(session.file_commands):
+                    raise RuntimeError(unstarted)
                 value = to_json_value(value)
                 flush_streaming_consoles(stdout, stderr)
         except ApprovalRequired as exc:
@@ -667,9 +674,15 @@ class SessionStore:
             )
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - error is returned to JSONL caller.
             flush_streaming_consoles(stdout, stderr)
+            unstarted = unstarted_text(session.file_commands)
             if isinstance(exc, SystemExit) and exc.code in (None, 0):
+                if unstarted:
+                    return evaluation_result("error", code, console_history, error=f"Error: RuntimeError: {unstarted}")
                 return evaluation_result("completed", code, console_history, value=None)
-            return evaluation_result("error", code, console_history, error=format_evaluation_error(exc))
+            error = format_evaluation_error(exc)
+            if unstarted and unstarted not in error:
+                error += f"\n{unstarted}"
+            return evaluation_result("error", code, console_history, error=error)
         return evaluation_result("completed", code, console_history, value=value)
 
     def _build_pi_global(

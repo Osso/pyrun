@@ -1264,11 +1264,11 @@ for _ in range(10):
                 "import sys; print('out', flush=True); print('err', file=sys.stderr)",
             )
             stdout_result = builder.output("stdout.txt").capture().run()
-            stderr_result = builder.stderr_to_file("stderr.txt")
-            combined_result = builder.combined_to_file("combined.txt")
-            tee_result = builder.tee("tee.txt")
-            stderr_tee_result = builder.stderr_tee("stderr-tee.txt")
-            combined_tee_result = builder.combined_tee("combined-tee.txt")
+            stderr_result = builder.stderr_to_file("stderr.txt").capture().run()
+            combined_result = builder.combined_to_file("combined.txt").capture().run()
+            tee_result = builder.tee("tee.txt").capture().run()
+            stderr_tee_result = builder.stderr_tee("stderr-tee.txt").capture().run()
+            combined_tee_result = builder.combined_tee("combined-tee.txt").capture().run()
 
             stdout_text = Path(tmp, "stdout.txt").read_text()
             stderr_text = Path(tmp, "stderr.txt").read_text()
@@ -1289,6 +1289,43 @@ for _ in range(10):
         self.assertEqual(tee_result.stderr, "err\n")
         self.assertEqual(stderr_tee_result.stdout, "out\n")
         self.assertEqual(combined_tee_result.stdout, "out\nerr\n")
+
+    def test_file_method_starts_once_and_only_with_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            command = (
+                "host.cd(" + repr(tmp) + ")\n"
+                "c = cli.sh('-c', 'echo x >> count; echo out; echo err >&2; exit 3')\n"
+            )
+            store = SessionStore.new_auto_approve()
+            count = Path(tmp, "count")
+            for method in ("tee", "stderr_tee", "combined_tee", "stderr_to_file", "combined_to_file"):
+                with self.subTest(method):
+                    count.unlink(missing_ok=True)
+                    for use in ("", ".exit_code", "; sys.exit(0)", "; 1 / 0"):
+                        result = store.evaluate(f"{command}c.{method}('f'){use}")
+                        self.assertEqual(result["type"], "error")
+                        self.assertIn(f"not started: cli.sh(...).{method}('f'); add .run()", result["error"])
+                    self.assertFalse(count.exists())
+                    result = store.evaluate(f"{command}c.{method}('f').run()")
+                    self.assertEqual(result["value"], 3)
+                    result = store.evaluate(f"{command}c.{method}('f').capture().run().exit_code")
+                    self.assertEqual(result["value"], 3)
+                    self.assertEqual(count.read_text(), "x\nx\n")
+                    result = store.evaluate(f"{command}c.{method}('f').run().stdout")
+                    self.assertEqual(result["type"], "error")
+                    self.assertEqual(count.read_text(), "x\nx\nx\n")
+
+    def test_run_shows_only_the_stream_without_a_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            command = f"host.cd({tmp!r})\ncli.sh('-c', 'echo out; echo err >&2')"
+            store = SessionStore.new_auto_approve()
+            for chain, console in (
+                (".tee('f')", ["err"]),
+                (".stderr_to_file('f')", ["out"]),
+                (".combined_to_file('f')", []),
+                (".tee('f').stderr_tee('g')", []),
+            ):
+                self.assertEqual(store.evaluate(f"{command}{chain}.run()")["console"], console, chain)
 
     def test_command_builder_output_preserves_binary_stdout(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1515,7 +1552,7 @@ for _ in range(10):
                         "release = pathlib.Path('release')\n"
                         "while not release.exists():\n"
                         "    time.sleep(0.01)\n",
-                    ).tee("tee.txt")
+                    ).tee("tee.txt").capture().run()
                 )
 
             thread = threading.Thread(target=run_command, daemon=True)
@@ -1539,7 +1576,7 @@ for _ in range(10):
             result = (
                 CommandBuilder(session, sys.executable)("-c", "print('out')")
                 .output("unused.txt")
-                .tee("tee.txt")
+                .tee("tee.txt").capture().run()
             )
 
             self.assertFalse(Path(tmp, "unused.txt").exists())
@@ -1566,7 +1603,7 @@ for _ in range(10):
                         "    time.sleep(0.01)\n",
                     )
                     .output("side.txt")
-                    .stderr_to_file("stderr.txt")
+                    .stderr_to_file("stderr.txt").capture().run()
                 )
 
             thread = threading.Thread(target=run_command, daemon=True)
@@ -1606,7 +1643,7 @@ for _ in range(10):
                         "    time.sleep(0.01)\n",
                     )
                     .output("side.txt")
-                    .combined_to_file("combined.txt")
+                    .combined_to_file("combined.txt").capture().run()
                 )
 
             thread = threading.Thread(target=run_command, daemon=True)

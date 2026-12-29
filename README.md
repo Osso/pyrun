@@ -349,13 +349,13 @@ run.cmd(['git', 'status'])
 ```
 
 Do not rerun a command just to recover output hidden by the 300-line display cap.
-Capture the output of a command that can print more:
+Write the output of a command that can print more to a file:
 
 ```python
-result = cli.pytest('-q').capture().run()
-result.stdout
-result.stderr
+cli.pytest('-q').combined_to_file('/tmp/pytest.out').run()
 ```
+
+Use plain `.run()` to show output; `.capture()` is for output that the script uses.
 
 Use `cli` when you need command-builder features. Output forwards by default:
 
@@ -402,6 +402,8 @@ resolved path before process output begins and writes stdout bytes unchanged as
 they arrive. The stdout goes only to the file; stderr still shows. Forwarded and captured text normalizes newlines and replaces invalid
 byte sequences with `�`. A stdout piped into another command, `bytes` input and
 `stdin_file` pass bytes unchanged.
+`.tee(path)`, `.stderr_to_file(path)` and `.combined_to_file(path)` also need `.run()`. They write their files when
+the command ends. A script that does not start such a command ends with an error.
 `.spawn()` reads the pipes and writes the `.output(path)` file from the start, also without `.wait()`,
 until the evaluation ends.
 

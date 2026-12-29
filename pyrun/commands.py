@@ -49,6 +49,20 @@ class CommandStream:
         validate_command_stream_name(self.stream)
 
 
+@dataclass
+class FileCommand:
+    """A command with a method such as tee(): the script must start it."""
+
+    text: str
+    started: bool = False
+
+
+def unstarted_text(commands: list[FileCommand]) -> str:
+    """An error text for the commands that never started, or an empty text."""
+    texts = [command.text for command in commands if not command.started]
+    return f"not started: {', '.join(texts)}; add .run()" if texts else ""
+
+
 @dataclass(frozen=True)
 class CommandBuilder:
     session: Session
@@ -63,6 +77,9 @@ class CommandBuilder:
     output_path: Path | None = None
     tmux_name: str | None = None
     capture_result: bool = False
+    # Pairs of a stream ("stdout", "stderr" or "combined") and a file, written when the command has ended.
+    file_targets: tuple[tuple[str, Path], ...] = ()
+    file_command: FileCommand | None = field(default=None, compare=False, repr=False)
 
     def __call__(self, *args: object) -> CommandBuilder:
         return self._copy(args=self.args + tuple(str(arg) for arg in args))
@@ -156,7 +173,9 @@ class CommandBuilder:
 
     def run(self, timeout: float | None = None) -> int | CommandResult:
         effective_timeout = self._effective_timeout(timeout)
-        if self.capture_result:
+        if self.file_targets:
+            result = self._run_to_files(effective_timeout)
+        elif self.capture_result:
             result = self._run(merge_stderr=False, timeout=effective_timeout)
         else:
             result = self._run_forwarded_result(timeout=effective_timeout)
@@ -186,41 +205,83 @@ class CommandBuilder:
         return json.loads(self.stderr_text())
 
     def combined_text(self, timeout: float | None = None) -> str:
+        if self.file_targets:
+            raise ValueError("use .combined_to_file(path).text() for the combined text and a file")
         result = self._run(merge_stderr=True, timeout=self._effective_timeout(timeout))
         return result.stdout
 
-    def stderr_to_file(self, path: str | os.PathLike[str]) -> CommandResult:
-        result = self._copy(output_path=None)._capture_run()
-        if self.output_path is not None:
-            write_text_file(self.output_path, result.stdout)
-        write_text_file(self._resolve(path), result.stderr)
-        return result
+    def tee(self, path: str | os.PathLike[str]) -> CommandBuilder:
+        return self._copy(output_path=None)._to_file("tee", "stdout", path)
+
+    def stderr_to_file(self, path: str | os.PathLike[str]) -> CommandBuilder:
+        return self._to_file("stderr_to_file", "stderr", path)
+
+    def stderr_tee(self, path: str | os.PathLike[str]) -> CommandBuilder:
+        return self._to_file("stderr_tee", "stderr", path)
 
     def combined_to_file(
         self, path: str | os.PathLike[str], timeout: float | None = None
-    ) -> CommandResult:
-        result = self._copy(output_path=None)._run(
-            merge_stderr=True, timeout=self._effective_timeout(timeout)
+    ) -> CommandBuilder:
+        return self.timeout(self._effective_timeout(timeout))._to_file(
+            "combined_to_file", "combined", path
         )
-        if self.output_path is not None:
-            write_text_file(self.output_path, result.stdout)
-        write_text_file(self._resolve(path), result.stdout)
-        return result
-
-    def tee(self, path: str | os.PathLike[str]) -> CommandResult:
-        result = self._copy(output_path=None)._capture_run()
-        write_text_file(self._resolve(path), result.stdout)
-        return result
-
-    def stderr_tee(self, path: str | os.PathLike[str]) -> CommandResult:
-        return self.stderr_to_file(path)
 
     def combined_tee(
         self, path: str | os.PathLike[str], timeout: float | None = None
-    ) -> CommandResult:
-        return self.combined_to_file(path, timeout=timeout)
+    ) -> CommandBuilder:
+        return self.timeout(self._effective_timeout(timeout))._to_file(
+            "combined_tee", "combined", path
+        )
+
+    def _to_file(
+        self, method: str, stream: str, path: str | os.PathLike[str]
+    ) -> CommandBuilder:
+        targets = (*self.file_targets, (stream, self._resolve(path)))
+        streams = {name for name, _ in targets}
+        if "combined" in streams and len(streams) > 1:
+            raise ValueError("a combined file and a file for one stream need two commands")
+        if self.file_command is not None:
+            self.file_command.started = True
+        command = FileCommand(f"cli.{Path(self.program).name}(...).{method}({str(path)!r})")
+        self.session.file_commands.append(command)
+        return self._copy(file_targets=targets, file_command=command)
+
+    def _run_to_files(self, timeout: float | None) -> CommandResult:
+        merge_stderr = self._start_to_files()
+        result = self._without_files(output_path=None)._run(merge_stderr, timeout)
+        if self.output_path is not None:
+            write_text_file(self.output_path, result.stdout)
+        self._write_files(result)
+        if not self.capture_result:
+            self._forward_other_streams(result)
+        return result
+
+    def _start_to_files(self) -> bool:
+        """Marks the command as started. Returns whether stderr goes into stdout."""
+        assert self.file_command is not None
+        self.file_command.started = True
+        return self.file_targets[0][0] == "combined"
+
+    def _without_files(self, **changes: Any) -> CommandBuilder:
+        return self._copy(file_targets=(), file_command=None, **changes)
+
+    def _write_files(self, result: CommandResult) -> None:
+        for stream, path in self.file_targets:
+            write_text_file(path, result.stderr if stream == "stderr" else result.stdout)
+
+    def _forward_other_streams(self, result: CommandResult) -> None:
+        """As with output(path): a stream that goes to a file does not show, the other one does."""
+        streams = {stream for stream, _ in self.file_targets}
+        if self.output_path is None and streams == {"stderr"}:
+            sys.stdout.write(result.stdout)
+            sys.stdout.flush()
+        if streams == {"stdout"}:
+            sys.stderr.write(result.stderr)
+            sys.stderr.flush()
 
     def spawn(self) -> ProcessHandle | TmuxProcessHandle:
+        if self.file_targets:
+            raise ValueError("spawn() writes only the file of .output(path)")
         self._require_approval()
         stdin, upstream_results = self._resolve_stdin()
         if self.tmux_name is not None:
@@ -281,6 +342,13 @@ class CommandBuilder:
 
     def _run_for_stdout_bytes(self) -> tuple[bytes, CommandResult]:
         """The captured text replaces invalid bytes; only the output file has them unchanged."""
+        if self.file_targets:
+            if self._start_to_files():
+                result = self._capture_run()
+                return result.stdout.encode(), result
+            stdout, result = self._without_files()._run_for_stdout_bytes()
+            self._write_files(result)
+            return stdout, result
         if self.output_path is not None:
             result = self._capture_run()
             return self.output_path.read_bytes(), result
@@ -384,6 +452,8 @@ class CommandBuilder:
             "output_path": self.output_path,
             "tmux_name": self.tmux_name,
             "capture_result": self.capture_result,
+            "file_targets": self.file_targets,
+            "file_command": self.file_command,
         }
         values.update(changes)
         return CommandBuilder(**values)

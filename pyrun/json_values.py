@@ -43,6 +43,8 @@ def command_builder_to_json(value: CommandBuilder) -> dict[str, Any]:
         serialized["timeout"] = value.timeout_seconds
     if value.output_path is not None:
         serialized["output"] = str(value.output_path)
+    if value.file_targets:
+        serialized["files"] = [[stream, str(path)] for stream, path in value.file_targets]
     if value.tmux_name is not None:
         serialized["tmux"] = value.tmux_name
     if value.capture_result:

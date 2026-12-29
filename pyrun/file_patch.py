@@ -50,15 +50,19 @@ def parse_file_patches(patch_text: str) -> list[FilePatch]:
         path, is_new = choose_patch_target(old_path, new_path)
         index += 1
         hunk_lines: list[str] = []
-        while index < len(lines) and not lines[index].startswith(
-            ("--- ", "diff --git ")
-        ):
+        while index < len(lines) and not starts_file(lines, index):
             hunk_lines.append(lines[index])
             index += 1
         patches.append(FilePatch(path, parse_hunks("".join(hunk_lines)), is_new))
     if not patches:
         raise ValueError("patch requires unified diff headers or explicit path")
     return patches
+
+
+def starts_file(lines: list[str], index: int) -> bool:
+    """A removed line that starts with `-- ` also looks like the first line of a header."""
+    header = [line[:3] for line in lines[index : index + 3]]
+    return lines[index].startswith("diff --git ") or header == ["---", "+++", "@@ "]
 
 
 def parse_diff_path(header: str) -> str:

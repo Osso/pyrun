@@ -6,7 +6,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from pyrun.jsonl import create_pi_request_handler
+from pyrun.jsonl import create_pi_channel, run_jsonl
 
 
 class FakePi:
@@ -47,7 +47,7 @@ class FakePi:
 class PiRequestChannelTest(unittest.TestCase):
     def test_concurrent_threads_each_get_their_own_reply(self):
         pi = FakePi(8, batch=4)
-        request = create_pi_request_handler(pi.python_stdin, pi.python_stdout)
+        request = create_pi_channel(pi.python_stdin, pi.python_stdout).request
         with ThreadPoolExecutor(4) as pool:
             results = list(pool.map(lambda n: request("echo", {"n": n}), range(8)))
         self.assertEqual(results, [{"n": n} for n in range(8)])
@@ -55,7 +55,7 @@ class PiRequestChannelTest(unittest.TestCase):
 
     def test_error_reply_raises_in_its_caller_only(self):
         pi = FakePi(2)
-        request = create_pi_request_handler(pi.python_stdin, pi.python_stdout)
+        request = create_pi_channel(pi.python_stdin, pi.python_stdout).request
         with ThreadPoolExecutor(2) as pool:
             ok = pool.submit(request, "echo", 1)
             time.sleep(0.05)
@@ -64,15 +64,26 @@ class PiRequestChannelTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "boom"):
                 failed.result()
 
-    def test_reply_without_id_fails(self):
-        request = create_pi_request_handler(
-            io.StringIO('{"result":1}\n'), io.StringIO()
+    def test_bridge_saved_from_a_finished_evaluation_is_refused(self):
+        requests = "".join(
+            json.dumps({"code": code, "pi_bridge": True}) + "\n"
+            for code in ("ctx.saved = pi.agents", "ctx.saved.list()")
         )
+        stdout = io.StringIO()
+        run_jsonl(io.StringIO(requests), stdout, io.StringIO())
+        events = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        self.assertEqual([event["type"] for event in events], ["completed", "error"])
+        self.assertIn("finished evaluation", events[1]["error"])
+
+    def test_reply_without_id_fails(self):
+        request = create_pi_channel(
+            io.StringIO('{"result":1}\n'), io.StringIO()
+        ).request
         with self.assertRaisesRegex(RuntimeError, "no id"):
             request("echo", None)
 
     def test_closed_stream_fails(self):
-        request = create_pi_request_handler(io.StringIO(""), io.StringIO())
+        request = create_pi_channel(io.StringIO(""), io.StringIO()).request
         with self.assertRaisesRegex(RuntimeError, "stream ended"):
             request("echo", None)
 

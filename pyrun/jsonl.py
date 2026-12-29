@@ -93,6 +93,7 @@ def handle_line(
             "executed": exc.executed,
             "error": f"line {line_number}: {exc.message}",
         }
+    channel = create_pi_channel(stdin, stdout) if request.pi_bridge else None
     try:
         return to_json_value(
             store.evaluate(
@@ -100,9 +101,7 @@ def handle_line(
                 session_id=request.session_id,
                 pi=request.pi,
                 pi_bridge=request.pi_bridge,
-                pi_request_handler=create_pi_request_handler(stdin, stdout)
-                if request.pi_bridge
-                else None,
+                pi_request_handler=channel.request if channel else None,
                 console_writer=create_console_writer(stdout)
                 if request.stream_console
                 else None,
@@ -110,6 +109,9 @@ def handle_line(
         )
     except Exception as exc:  # noqa: BLE001 - protocol errors are returned to JSONL caller.
         return {"type": "error", "executed": request.code, "error": str(exc)}
+    finally:
+        if channel is not None:
+            channel.close()
 
 
 def parse_request(line: str) -> EvaluationRequest:
@@ -159,10 +161,12 @@ def create_console_writer(stdout: TextIO | None):
     return write
 
 
-def create_pi_request_handler(stdin: TextIO | None, stdout: TextIO | None):
+def create_pi_channel(
+    stdin: TextIO | None, stdout: TextIO | None
+) -> PiRequestChannel | None:
     if stdin is None or stdout is None:
         return None
-    return PiRequestChannel(stdin, stdout).request
+    return PiRequestChannel(stdin, stdout)
 
 
 class PiRequestChannel:
@@ -182,8 +186,17 @@ class PiRequestChannel:
         self._replies: dict[int, dict[str, Any]] = {}
         self._reading = False
         self._failure: str | None = None
+        self._closed = False
+
+    def close(self) -> None:
+        """Refuse later requests: their ids would repeat those of a new evaluation."""
+        self._closed = True
 
     def request(self, method: str, params: Any) -> Any:
+        if self._closed:
+            raise RuntimeError(
+                "this pi bridge belongs to a finished evaluation; use the current `pi`"
+            )
         with self._condition:
             self._next_id += 1
             request_id = self._next_id

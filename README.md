@@ -302,7 +302,7 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
   instead. Wrapper values are unwrapped during JSONL result conversion.
 - `run.<program>(*args)`: preferred helper for routine command execution. It uses
   argv-style execution with no shell parsing, forwards output, and
-  returns the integer exit code. Commands time out after 300 seconds by default.
+  returns the integer exit code. Commands have no default timeout.
   Visible console output is capped to the last 300 lines by default. The output is
   not kept: use `cli` with `.capture()` or `.output(path)` when you need it later. Command names are resolved dynamically via
   attribute access, so `dir(run)` may be empty even when `run.niri(...)` or
@@ -310,8 +310,8 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
 - `cli.<program>(*args)`: configurable command-builder helper. Use chain methods
   such as `.cwd(path)`, `.input(source)`, `.output(path)`, `.env(NAME="value")`
   (also `.env("NAME", "value")` or `.env({...})`), and
-  `.timeout(seconds)`. `.run()` forwards stdout/stderr and returns the integer exit code. Commands time out after 300
-  seconds by default; use `.timeout(None)` to disable the timeout. On POSIX,
+  `.timeout(seconds)`. `.run()` forwards stdout/stderr and returns the integer exit code. Commands have no default
+  timeout; `.timeout(seconds)` sets one and `.timeout(None)` removes it. On POSIX,
   timeout cleanup terminates the command process group, including descendants
   holding inherited output pipes. Add `.capture()`
   before `.run()` to suppress forwarding and return the full `CommandResult`.

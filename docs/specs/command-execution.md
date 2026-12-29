@@ -7,7 +7,7 @@ Pyrun exposes immediate `run.*` commands and configurable `cli.*` command builde
 - [x] `cli.*.run()` forwards stdout and stderr and returns the integer exit code.
 - [ ] Forward that output while the command runs. Today it arrives when the command ends.
 - [x] `cli.*.capture().run()` suppresses forwarded output and returns a `CommandResult`.
-- [x] Commands use a 300-second default timeout; `.timeout(None)` disables it. On POSIX, timeout cleanup terminates the command process group, including descendants that hold inherited output pipes.
+- [x] Commands have no default timeout; `.timeout(seconds)` sets one and `.timeout(None)` removes it. On POSIX, timeout cleanup terminates the command process group, including descendants that hold inherited output pipes.
 - [x] The output of a finished command stays in memory only while the script holds its `CommandResult`.
 - [x] Builder configuration such as `.cwd()`, `.env()`, `.input()`, `.output()`, and `.timeout()` composes with explicit capture; `.output(path).run()` writes stdout bytes unchanged while the command runs. The text view normalizes newlines and replaces invalid byte sequences with `�`. `.pipe_to()`, `.input(builder)`, `bytes` input and `.stdin_file()` pass stdout or file bytes unchanged to the next command.
 - [x] Capture mode is visible when a configured builder is serialized.

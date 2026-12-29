@@ -223,6 +223,8 @@ class FileTools:
 
     def _apply_patch(self, patch: FilePatch) -> dict[str, Any]:
         target = self._resolve(patch.path)
+        if patch.is_new and target.exists():
+            raise ValueError(f"patch creates {target}, but it already exists")
         original = [] if patch.is_new else target.read_text().splitlines(keepends=True)
         updated = apply_hunks(original, patch.hunks, str(patch.path))
         approve_fs_write(self._session, target)

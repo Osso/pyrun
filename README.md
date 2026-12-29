@@ -200,7 +200,7 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
   `all`, and `occurrence`.
 - `tools.file.patch(path_or_patch, maybe_patch=None)`: applies unified diff
   hunks. With one argument, parses `---`/`+++` file headers, normalizes `a/`
-  and `b/` prefixes, and supports new files from `/dev/null`. With two
+  and `b/` prefixes, and creates new files from `/dev/null`; an existing destination is an error. With two
   arguments, the first is the explicit target path and the second may start
   directly with `@@` hunks. Context and removal lines must match exactly;
   deletion patches are rejected.

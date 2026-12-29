@@ -657,6 +657,19 @@ helper_using_subprocess.run_child()
         self.assertIn("patch mismatch", result["error"])
         self.assertIn("note.txt", result["error"])
 
+    def test_tools_file_patch_creation_keeps_existing_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            Path(tmp, "note.txt").write_text("old\n")
+            patch = "--- /dev/null\n+++ b/note.txt\n@@ -0,0 +1 @@\n+new\n"
+            result = self.eval(f"tools.file.patch({patch!r})")
+            text = Path(tmp, "note.txt").read_text()
+
+        self.assertEqual(result["type"], "error")
+        self.assertIn("note.txt", result["error"])
+        self.assertIn("already exists", result["error"])
+        self.assertEqual(text, "old\n")
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

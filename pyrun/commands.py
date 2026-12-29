@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from . import command_io
 from .command_io import (
     SPILL_DIR,
     CommandResult,
@@ -352,6 +353,12 @@ class CommandBuilder:
             builder = self.stdin_source.builder
             if self.stdin_source.stream == "stderr":
                 upstream = builder._capture_run()
+                # A longer text than the limit is the head with a notice.
+                if len(upstream.stderr) > command_io.CAPTURE_LIMIT_CHARS:
+                    raise ValueError(
+                        "stderr is too long to pipe; merge it into stdout with "
+                        "sh -c '... 2>&1' and pipe that"
+                    )
                 return upstream.stderr, (upstream,)
             stdout, upstream = builder._run_for_stdout_bytes()
             return stdout, (upstream,)

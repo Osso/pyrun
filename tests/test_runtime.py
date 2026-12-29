@@ -739,6 +739,17 @@ failures
 
         self.assertEqual(result["value"], ["TimeoutExpired", "TimeoutExpired"])
 
+    def test_truncated_stderr_is_not_piped_as_input(self):
+        with mock.patch.object(command_io, "CAPTURE_LIMIT_CHARS", 10), tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(command_io, "SPILL_DIR", Path(tmp)):
+                result = self.eval(
+                    "p = cli.sh('-c', 'echo 0123456789abcdef >&2')\n"
+                    "cli.cat().stdin_from(p.stderr_stream()).capture().run()"
+                )
+
+        self.assertEqual(result["type"], "error", result)
+        self.assertIn("too long to pipe", result["error"])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

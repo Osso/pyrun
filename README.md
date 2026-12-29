@@ -126,7 +126,7 @@ Tool input schema:
 {
   "type": "object",
   "properties": {
-    "session_id": {"type": "string"},
+    "session_id": {"type": "string", "minLength": 1},
     "code": {"type": "string"}
   },
   "required": ["code"]

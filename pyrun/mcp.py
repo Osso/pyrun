@@ -19,6 +19,7 @@ TOOL_SCHEMA: dict[str, Any] = {
     "properties": {
         "session_id": {
             "type": "string",
+            "minLength": 1,
             "description": "Optional persistent Pyrun session id.",
         },
         "code": {
@@ -107,8 +108,8 @@ def validate_tool_call_params(params: Any) -> str | None:
     if not isinstance(code, str):
         return "code must be a string"
     session_id = arguments.get("session_id", "default")
-    if not isinstance(session_id, str):
-        return "session_id must be a string"
+    if not isinstance(session_id, str) or not session_id:
+        return "session_id must be a non-empty string"
     return None
 
 

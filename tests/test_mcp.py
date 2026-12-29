@@ -54,6 +54,15 @@ class McpHandlerTests(unittest.TestCase):
         self.assertEqual(json.loads(pretty)["value"], 3)
         self.assertIn("\n", pretty)
 
+    def test_tools_call_refuses_an_empty_session_id(self):
+        response = self.request(
+            "tools/call",
+            {"name": "pyrun_eval", "arguments": {"code": "1", "session_id": ""}},
+        )
+
+        self.assertTrue(response["result"]["isError"])
+        self.assertIn("non-empty", response["result"]["structuredContent"]["error"])
+
     def test_tools_call_persists_named_session(self):
         first = self.request(
             "tools/call",

@@ -55,7 +55,9 @@ def run_jsonl(stdin: TextIO, stdout: TextIO, stderr: TextIO) -> int:
         if not line.strip():
             continue
         result = handle_line(store, line, line_number, stdin=stdin, stdout=stdout)
-        stdout.write(json.dumps(result, separators=(",", ":")) + "\n")
+        reply = json.dumps(result, separators=(",", ":"))
+        command_io.remove_unseen_spills(reply)
+        stdout.write(reply + "\n")
         stdout.flush()
     return 0
 

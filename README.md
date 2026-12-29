@@ -413,7 +413,9 @@ The spill file keeps at most 1 Gi characters; pyrun drains the rest without
 keeping it, and the line then reads `first <n> characters of stdout: <path>`.
 A failed spill write raises the `OSError` after the command exits. Each
 `pyrun-jsonl` start and each new spill delete your unlocked spill files older
-than 1 hour.
+than 1 hour, and the oldest ones while all together are larger than
+2 GiB. The end of an evaluation deletes its spill files whose path is not in the
+result.
 
 ### tmux-backed command sessions
 

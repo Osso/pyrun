@@ -75,25 +75,47 @@ CAPTURE_LIMIT_CHARS = 64 * 1024 * 1024
 SPILL_LIMIT_CHARS = 1024 * 1024 * 1024
 SPILL_DIR = Path("/var/tmp")
 SPILL_RETENTION_SECONDS = 3600
+# Limit for all finished spill files together; the oldest go first.
+SPILL_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+
+_evaluation_spills: list[Path] = []
+
+
+def remove_unseen_spills(shown: str) -> None:
+    """At the end of an evaluation, keep only the spill files whose path the caller was shown."""
+    for path in _evaluation_spills:
+        if str(path) not in shown:
+            path.unlink(missing_ok=True)
+    _evaluation_spills.clear()
 
 
 def prune_stale_spills(directory: Path, now: float) -> None:
     cutoff = now - SPILL_RETENTION_SECONDS
     uid = os.getuid()
+    finished: list[tuple[float, int, Path]] = []
     for pattern in ("pyrun-stdout-*.log", "pyrun-stderr-*.log"):
         for path in directory.glob(pattern):
             try:
                 stat = path.stat()
-                if stat.st_uid != uid or stat.st_mtime >= cutoff:
+                if stat.st_uid != uid:
                     continue
                 with path.open("a+") as candidate:
                     try:
                         fcntl.flock(candidate.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         continue
-                    path.unlink()
+                    if stat.st_mtime < cutoff:
+                        path.unlink()
+                    else:
+                        finished.append((stat.st_mtime, stat.st_size, path))
             except OSError:
                 continue
+    total = sum(size for _, size, _ in finished)
+    for _, size, path in sorted(finished):
+        if total <= SPILL_TOTAL_BYTES:
+            break
+        path.unlink(missing_ok=True)
+        total -= size
 
 
 class StreamCapture:
@@ -129,6 +151,7 @@ class StreamCapture:
                     raise
                 self.spill_file = spill_file
                 self.spill_path = Path(path)
+                _evaluation_spills.append(self.spill_path)
                 chunk = "".join(self.head) + chunk
                 self.head = [chunk[:CAPTURE_LIMIT_CHARS]]
             assert self.spill_file is not None

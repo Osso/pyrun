@@ -757,6 +757,12 @@ failures
         self.assertEqual(result["console"], ["before"])
         self.assertIn("recursion", result["error"])
 
+    def test_result_keys_that_collide_as_json_strings_are_an_error(self):
+        result = self.eval("{123: 'int', '123': 'str'}")
+
+        self.assertEqual(result["type"], "error", result)
+        self.assertIn("same JSON key", result["error"])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

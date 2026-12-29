@@ -114,6 +114,13 @@ def http_response_to_json(value: HttpResponse) -> dict[str, Any]:
     }
 
 
+def dict_to_json(value: dict[Any, Any]) -> dict[str, Any]:
+    converted = {str(key): to_json_value(item) for key, item in value.items()}
+    if len(converted) != len(value):
+        raise ValueError("two dictionary keys become the same JSON key")
+    return converted
+
+
 # Checked in order with isinstance; the first matching type wins.
 JSON_SERIALIZERS: tuple[tuple[type, Callable[[Any], Any]], ...] = (
     (CommandBuilder, command_builder_to_json),
@@ -126,7 +133,7 @@ JSON_SERIALIZERS: tuple[tuple[type, Callable[[Any], Any]], ...] = (
     (HttpResponse, http_response_to_json),
     (HelperValue, lambda value: to_json_value(value.value)),
     (bytes, list),
-    (dict, lambda value: {str(key): to_json_value(item) for key, item in value.items()}),
+    (dict, dict_to_json),
     ((list, tuple), lambda value: [to_json_value(item) for item in value]),
 )
 

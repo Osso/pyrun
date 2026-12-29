@@ -236,10 +236,10 @@ class JsonlProtocolTests(unittest.TestCase):
         )
 
     def test_undefined_name_error_has_error_prefix_and_exception_type(self):
-        result = self.handle(json.dumps({"code": "shutil.which('sh')"}))
+        result = self.handle(json.dumps({"code": "absent_name.value"}))
 
         self.assertEqual(result["type"], "error")
-        self.assertEqual(result["error"], "Error: NameError: name 'shutil' is not defined")
+        self.assertEqual(result["error"], "Error: NameError: name 'absent_name' is not defined")
 
     def test_error_without_a_message_names_the_exception_type(self):
         result = self.handle(json.dumps({"code": "raise ValueError()"}))

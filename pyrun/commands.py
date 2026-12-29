@@ -402,10 +402,20 @@ class ProcessHandle:
     upstream_results: tuple[CommandResult, ...] = ()
     timeout_seconds: float | None = None
     _result: CommandResult | None = None
+    _failure: Exception | None = None
 
     def wait(self, timeout: float | None = None) -> CommandResult:
-        if self._result is not None:
-            return self._result
+        if self._failure is not None:
+            raise self._failure
+        if self._result is None:
+            try:
+                self._result = self._wait_once(timeout)
+            except Exception as error:
+                self._failure = error
+                raise
+        return self._result
+
+    def _wait_once(self, timeout: float | None) -> CommandResult:
         effective_timeout = self.timeout_seconds if timeout is None else timeout
         deadline = (
             None if effective_timeout is None else time.monotonic() + effective_timeout
@@ -415,7 +425,7 @@ class ProcessHandle:
                 self.process, [self.program, *self.args], effective_timeout, deadline
             )
         finally:
-            self._result = CommandResult(
+            result = CommandResult(
                 stdout=self.streams.stdout.text(),
                 stderr=self.streams.stderr_text(),
                 exit_code=self.process.returncode,
@@ -426,7 +436,7 @@ class ProcessHandle:
             raise self.streams.input_errors[0]
         if output_error is not None:
             raise output_error
-        return self._result
+        return result
 
     def kill(self) -> bool:
         return kill_command_process_group(self.process)

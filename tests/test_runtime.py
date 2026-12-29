@@ -725,6 +725,20 @@ helper_using_subprocess.run_child()
         self.assertEqual(result["type"], "error", result)
         self.assertIn("timed out", result["error"])
 
+    def test_second_wait_repeats_the_failure_of_the_first(self):
+        result = self.eval("""
+p = cli.sh('-c', 'sleep 4 & exit 0').spawn()
+failures = []
+for _ in range(2):
+    try:
+        p.wait(0.3)
+    except Exception as error:
+        failures.append(type(error).__name__)
+failures
+""")
+
+        self.assertEqual(result["value"], ["TimeoutExpired", "TimeoutExpired"])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

@@ -62,7 +62,6 @@ class TmuxProcessHandle:
 
     def read(self, timeout: float | None = None) -> str:
         deadline = None if timeout is None else time.monotonic() + timeout
-        done_deadline: float | None = None
         while True:
             self.coordinator.capture_output(self)
             with self._state_lock:
@@ -70,11 +69,9 @@ class TmuxProcessHandle:
                     chunk = "".join(self._clean_chunks[self._read_chunk_index :])
                     self._read_chunk_index = len(self._clean_chunks)
                     return chunk
-                if self._done.is_set() and self._result is not None:
-                    if done_deadline is None:
-                        done_deadline = time.monotonic() + 0.25
-                    elif time.monotonic() >= done_deadline:
-                        return ""
+                # All output is collected before `_done` is set.
+                if self._done.is_set():
+                    return ""
             if deadline is not None and time.monotonic() >= deadline:
                 raise subprocess.TimeoutExpired([self.program, *self.args], timeout)
             time.sleep(0.05)

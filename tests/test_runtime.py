@@ -2032,6 +2032,22 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
                 check=False,
             )
 
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is required")
+    def test_command_builder_tmux_read_returns_eof_on_a_completed_handle(self):
+        session_name = f"pyrun-test-{os.getpid()}-eof"
+        try:
+            handle = CommandBuilder(Session(), "echo")("hi").tmux(session_name).spawn()
+            handle.wait(timeout=5)
+            self.assertEqual(handle.read(timeout=5), "hi\n")
+
+            self.assertEqual(handle.read(timeout=0), "")
+        finally:
+            subprocess.run(
+                ["tmux", "kill-session", "-t", session_name],
+                capture_output=True,
+                check=False,
+            )
+
     def test_command_builder_tmux_rejects_option_shaped_environment_names(self):
         with self.assertRaises(ValueError):
             (

@@ -646,6 +646,11 @@ class JsonlProtocolTests(unittest.TestCase):
                 },
             ),
             (
+                "pi.messages.send({'toAgentId': 'main', 'body': 'hello'})",
+                "messages.send",
+                {"toAgentId": "main", "body": "hello"},
+            ),
+            (
                 "pi.agents.steer('agent-1', 'continue')",
                 "agents.steer",
                 {

@@ -141,6 +141,9 @@ class PiMessages:
     def last(self) -> Any:
         return self._request_handler("messages.last", None)
 
+    def send(self, params: Any) -> Any:
+        return self._request_handler("messages.send", params)
+
 
 class PiModels:
     def __init__(self, request_handler: PiRequestHandler) -> None:

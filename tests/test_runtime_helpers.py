@@ -94,18 +94,21 @@ class TmuxCaptureTests(unittest.TestCase):
 
     def test_consume_capture_final_flushes_pending_without_done_marker(self):
         handle = capture_handle()
-        runtime.consume_tmux_capture(handle, "\x1ePYRUN_START_m1\x1etail\x1epartial")
+        runtime.consume_tmux_capture(handle, "\x1ePYRUN_START_m1\x1etail\x1ePYRUN_D")
         self.assertEqual(handle._clean_chunks, ["tail"])
         runtime.consume_tmux_capture(handle, "", final=True)
-        self.assertEqual(handle._clean_chunks, ["tail", "\x1epartial"])
+        self.assertEqual(handle._clean_chunks, ["tail", "\x1ePYRUN_D"])
         self.assertFalse(handle._capture_finished)
 
-    def test_split_before_last_record_separator(self):
+    def test_split_before_marker_start(self):
         self.assertEqual(
-            runtime.split_before_last_record_separator("ab\x1ecd\x1eef"),
-            ("ab\x1ecd", "\x1eef"),
+            runtime.split_before_marker_start("ab\x1ecd\x1ePYR", "\x1ePYRUN_DONE_1:"),
+            ("ab\x1ecd", "\x1ePYR"),
         )
-        self.assertEqual(runtime.split_before_last_record_separator("abc"), ("abc", ""))
+        self.assertEqual(
+            runtime.split_before_marker_start("ab\x1eef", "\x1ePYRUN_DONE_1:"),
+            ("ab\x1eef", ""),
+        )
 
 
 class FailingOutput:

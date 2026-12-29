@@ -2048,6 +2048,28 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
                 check=False,
             )
 
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is required")
+    def test_command_builder_tmux_delivers_a_record_that_starts_with_a_separator(self):
+        session_name = f"pyrun-test-{os.getpid()}-record"
+        try:
+            handle = (
+                CommandBuilder(Session(), sys.executable)(
+                    "-c", "import time; print(chr(30) + '{}', flush=True); time.sleep(30)"
+                )
+                .tmux(session_name)
+                .spawn()
+            )
+
+            self.assertEqual(handle.read(timeout=5), "\x1e{}\n")
+            handle.kill()
+            handle.wait(timeout=5)
+        finally:
+            subprocess.run(
+                ["tmux", "kill-session", "-t", session_name],
+                capture_output=True,
+                check=False,
+            )
+
     def test_command_builder_tmux_rejects_option_shaped_environment_names(self):
         with self.assertRaises(ValueError):
             (

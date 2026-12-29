@@ -579,7 +579,8 @@ def consume_tmux_capture(
     handle._capture_pending += decoded
     if not handle._capture_started and not skip_to_capture_start(handle):
         return
-    done_index = handle._capture_pending.find(f"\x1ePYRUN_DONE_{handle.marker}:")
+    done = f"\x1ePYRUN_DONE_{handle.marker}:"
+    done_index = handle._capture_pending.find(done)
     if done_index >= 0:
         content = handle._capture_pending[:done_index]
         handle._capture_pending = ""
@@ -591,8 +592,8 @@ def consume_tmux_capture(
         handle._capture_pending = ""
         append_sanitized_tmux_output(handle, content, final=True)
         return
-    content, handle._capture_pending = split_before_last_record_separator(
-        handle._capture_pending
+    content, handle._capture_pending = split_before_marker_start(
+        handle._capture_pending, done
     )
     if content:
         append_sanitized_tmux_output(handle, content, final=False)
@@ -610,10 +611,10 @@ def skip_to_capture_start(handle: TmuxProcessHandle) -> bool:
     return True
 
 
-def split_before_last_record_separator(text: str) -> tuple[str, str]:
-    """Split text so a possibly incomplete \\x1e marker stays pending."""
+def split_before_marker_start(text: str, marker: str) -> tuple[str, str]:
+    """Split text so a possibly incomplete ``marker`` at the end stays pending."""
     marker_index = text.rfind("\x1e")
-    if marker_index < 0:
+    if marker_index < 0 or not marker.startswith(text[marker_index:]):
         return text, ""
     return text[:marker_index], text[marker_index:]
 

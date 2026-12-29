@@ -763,6 +763,19 @@ failures
         self.assertEqual(result["type"], "error", result)
         self.assertIn("same JSON key", result["error"])
 
+    def test_fixed_case_insensitive_search_offsets_index_the_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            Path(tmp, "i.txt").write_text("\u0130x\n")
+            result = self.eval(
+                "rg.search('x', ['i.txt'], {'fixed': True, 'ignore_case': True, 'json': True}).json()"
+            )
+
+        self.assertEqual(
+            result["value"][0]["data"]["submatches"],
+            [{"text": "x", "start": 1, "end": 2}],
+        )
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

@@ -246,7 +246,10 @@ def collect_rg_matches(
 
 def compile_rg_pattern(pattern: str, options: dict[str, Any]) -> re.Pattern[str] | None:
     if options.get("fixed"):
-        return None
+        if not (options.get("ignore_case") and pattern):
+            return None
+        # A lowercased line can be longer than the line, so its offsets do not fit.
+        pattern = re.escape(pattern)
     flags = re.IGNORECASE if options.get("ignore_case") else 0
     return re.compile(pattern, flags)
 
@@ -259,15 +262,13 @@ def find_rg_submatches(
             {"text": match.group(0), "start": match.start(), "end": match.end()}
             for match in compiled.finditer(line)
         ]
-    haystack = line.lower() if options.get("ignore_case") else line
-    needle = pattern.lower() if options.get("ignore_case") else pattern
     submatches: list[dict[str, Any]] = []
     start = 0
-    while needle:
-        index = haystack.find(needle, start)
+    while pattern:
+        index = line.find(pattern, start)
         if index < 0:
             break
-        end = index + len(needle)
+        end = index + len(pattern)
         submatches.append({"text": line[index:end], "start": index, "end": end})
         start = end
     return submatches

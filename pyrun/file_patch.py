@@ -113,7 +113,8 @@ def apply_hunks(original: list[str], hunks: list[PatchHunk], path: str) -> list[
     output: list[str] = []
     cursor = 0
     for hunk in hunks:
-        start = max(hunk.old_start - 1, 0)
+        # An empty old range names the line before the insertion.
+        start = hunk.old_start - 1 if hunk.old_count else hunk.old_start
         if start < cursor:
             raise ValueError(f"patch hunk overlaps previous hunk in {path}")
         output.extend(original[cursor:start])

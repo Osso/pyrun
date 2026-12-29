@@ -670,6 +670,15 @@ helper_using_subprocess.run_child()
         self.assertIn("already exists", result["error"])
         self.assertEqual(text, "old\n")
 
+    def test_tools_file_patch_inserts_after_the_line_of_an_empty_old_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            Path(tmp, "note.txt").write_text("1\n2\n3\n")
+            self.eval("tools.file.patch('note.txt', '@@ -1,0 +2 @@\\n+new\\n')")
+            text = Path(tmp, "note.txt").read_text()
+
+        self.assertEqual(text, "1\nnew\n2\n3\n")
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

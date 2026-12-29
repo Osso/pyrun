@@ -6,6 +6,7 @@ import contextlib
 import difflib
 import glob
 import hashlib
+import io
 import json
 import os
 import re
@@ -496,6 +497,17 @@ class Session:
         )
 
 
+@contextlib.contextmanager
+def empty_stdin():
+    """The process stdin carries the requests, so evaluated code must not read it."""
+    original = sys.stdin
+    sys.stdin = io.StringIO()
+    try:
+        yield
+    finally:
+        sys.stdin = original
+
+
 def build_eval_builtins(globals_map: dict[str, Any]) -> dict[str, Any]:
     def import_module(
         name: str,
@@ -640,6 +652,7 @@ class SessionStore:
             with (
                 contextlib.redirect_stdout(stdout),
                 contextlib.redirect_stderr(stderr),
+                empty_stdin(),
                 session_local_os_cwd(session),
             ):
                 value = evaluate_python(

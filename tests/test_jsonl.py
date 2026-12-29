@@ -788,6 +788,20 @@ command.run()
             process.stdin.close()
             wait_until(lambda: not is_running(worker))
 
+    def test_input_in_evaluated_code_does_not_read_the_next_request(self):
+        requests = "".join(
+            json.dumps({"code": code}) + "\n" for code in ("input()", "1 + 1")
+        )
+        stdin = io.StringIO(requests)
+        stdout = io.StringIO()
+
+        with mock.patch.object(sys, "stdin", stdin):
+            run_jsonl(stdin, stdout, io.StringIO())
+
+        events = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        self.assertEqual([event["type"] for event in events], ["error", "completed"])
+        self.assertIn("EOFError", events[0]["error"])
+
     def test_pi_request_roundtrip_through_jsonl_subprocess(self):
         process = subprocess.Popen(
             [sys.executable, "-m", "pyrun.jsonl"],

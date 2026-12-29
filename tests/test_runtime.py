@@ -690,6 +690,21 @@ helper_using_subprocess.run_child()
         self.assertEqual(result["type"], "completed", result)
         self.assertEqual(text, "a\nB")
 
+    def test_tools_file_patch_applies_a_git_diff_of_two_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            Path(tmp, "a").write_text("1\n")
+            Path(tmp, "b").write_text("2\n")
+            patch = "".join(
+                f"diff --git a/{name} b/{name}\nindex 1..2 100644\n--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-{old}\n+{new}\n"
+                for name, old, new in (("a", "1", "one"), ("b", "2", "two"))
+            )
+            result = self.eval(f"tools.file.patch({patch!r})")
+            texts = [Path(tmp, name).read_text() for name in ("a", "b")]
+
+        self.assertEqual(result["type"], "completed", result)
+        self.assertEqual(texts, ["one\n", "two\n"])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

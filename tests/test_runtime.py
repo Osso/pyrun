@@ -750,6 +750,13 @@ failures
         self.assertEqual(result["type"], "error", result)
         self.assertIn("too long to pipe", result["error"])
 
+    def test_recursive_result_is_an_evaluation_error(self):
+        result = self.eval("print('before')\na = []\na.append(a)\na")
+
+        self.assertEqual(result["type"], "error", result)
+        self.assertEqual(result["console"], ["before"])
+        self.assertIn("recursion", result["error"])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

@@ -645,6 +645,7 @@ class SessionStore:
                 value = evaluate_python(
                     code, session.build_globals(pi_global), allow_rg=session.auto_approve
                 )
+                value = to_json_value(value)
                 flush_streaming_consoles(stdout, stderr)
         except ApprovalRequired as exc:
             flush_streaming_consoles(stdout, stderr)
@@ -656,9 +657,7 @@ class SessionStore:
             if isinstance(exc, SystemExit) and exc.code in (None, 0):
                 return evaluation_result("completed", code, console_history, value=None)
             return evaluation_result("error", code, console_history, error=format_evaluation_error(exc))
-        return evaluation_result(
-            "completed", code, console_history, value=to_json_value(value)
-        )
+        return evaluation_result("completed", code, console_history, value=value)
 
     def _build_pi_global(
         self,

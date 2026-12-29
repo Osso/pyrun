@@ -764,6 +764,30 @@ command.run()
             self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
             wait_until(lambda: not any(is_running(pid) for pid in pids))
 
+    def test_sigterm_ends_a_worker_whose_command_leader_exited(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "pid"
+            pid_file.write_text("")
+            code = f"cli.sh('-c', 'sleep 30 & echo $! > {pid_file}').capture().run()"
+            process = subprocess.Popen(
+                [sys.executable, "-m", "pyrun.jsonl"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                text=True,
+            )
+            self.addCleanup(process.kill)
+            process.stdin.write(json.dumps({"code": code}) + "\n")
+            process.stdin.flush()
+            wait_until(lambda: pid_file.read_text().endswith("\n"))
+            worker = int(pid_file.read_text())
+            time.sleep(0.3)
+
+            process.terminate()
+
+            self.assertEqual(process.wait(timeout=5), -signal.SIGTERM)
+            process.stdin.close()
+            wait_until(lambda: not is_running(worker))
+
     def test_pi_request_roundtrip_through_jsonl_subprocess(self):
         process = subprocess.Popen(
             [sys.executable, "-m", "pyrun.jsonl"],

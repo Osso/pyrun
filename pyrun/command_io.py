@@ -42,7 +42,9 @@ def stop_commands_on_sigterm() -> None:
 
     def stop(signum: int, _frame: Any) -> None:
         for process in list(_started_commands):
-            if process.poll() is None:
+            # A worker can hold a pipe after the leader ended; its group is still there.
+            pipes = (process.stdout, process.stderr)
+            if process.poll() is None or any(p and not p.closed for p in pipes):
                 kill_command_process_group(process)
         signal.signal(signum, signal.SIG_DFL)
         os.kill(os.getpid(), signum)

@@ -2008,6 +2008,30 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
                 check=False,
             )
 
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is required")
+    def test_command_builder_tmux_closing_the_active_pane_releases_the_queue(self):
+        session_name = f"pyrun-test-{os.getpid()}-pane"
+        try:
+            active = (
+                CommandBuilder(Session(), "sh")("-c", "echo started; sleep 20")
+                .tmux(session_name)
+                .spawn()
+            )
+            self.assertEqual(active.read(timeout=5), "started\n")
+            pane_id = active.coordinator._pane_id
+            subprocess.run(["tmux", "new-window", "-d", "-t", session_name], check=True)
+            queued = CommandBuilder(Session(), "echo")("next").tmux(session_name).spawn()
+            subprocess.run(["tmux", "kill-pane", "-t", pane_id], check=True)
+
+            self.assertEqual(queued.wait(timeout=8).stdout, "next\n")
+            self.assertNotEqual(active.poll(), 0)
+        finally:
+            subprocess.run(
+                ["tmux", "kill-session", "-t", session_name],
+                capture_output=True,
+                check=False,
+            )
+
     def test_command_builder_tmux_rejects_option_shaped_environment_names(self):
         with self.assertRaises(ValueError):
             (

@@ -328,7 +328,9 @@ class TmuxCommandCoordinator:
         if not send_pane_command(pane_id, build_tmux_shell_command(handle)):
             stop_process(waiter)
             return 127
-        interrupted_exit_code = self._wait_for_command_signal(handle, waiter)
+        interrupted_exit_code = self._wait_for_command_signal(
+            handle, waiter, pane_id
+        )
         if interrupted_exit_code is not None:
             return interrupted_exit_code
         self._wait_for_capture_done(handle)
@@ -340,14 +342,17 @@ class TmuxCommandCoordinator:
             return 127
 
     def _wait_for_command_signal(
-        self, handle: TmuxProcessHandle, waiter: subprocess.Popen[bytes]
+        self,
+        handle: TmuxProcessHandle,
+        waiter: subprocess.Popen[bytes],
+        pane_id: str,
     ) -> int | None:
         """Wait for the command's tmux signal; return an exit code if the wait was cut short."""
         while waiter.poll() is None:
             if handle._done.is_set():
                 stop_process(waiter)
                 return handle._result.exit_code if handle._result is not None else -9
-            if not self._session_exists():
+            if not pane_exists(pane_id):
                 stop_process(waiter)
                 return 127
             time.sleep(0.05)
@@ -446,14 +451,14 @@ class TmuxCommandCoordinator:
 
 
 def pane_exists(pane_id: str) -> bool:
-    return (
-        subprocess.run(
-            ["tmux", "display-message", "-p", "-t", pane_id, "#{pane_id}"],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
+    # display-message also succeeds for a pane that is not there.
+    panes = subprocess.run(
+        ["tmux", "list-panes", "-a", "-F", "#{pane_id}"],
+        capture_output=True,
+        text=True,
+        check=False,
     )
+    return pane_id in panes.stdout.split()
 
 
 def start_pane_capture(handle: TmuxProcessHandle, pane_id: str) -> None:

@@ -261,6 +261,10 @@ def copy_chunk_to_output(
     return output
 
 
+# A process that left the group keeps its pipes open after the group is killed.
+KILLED_PIPE_GRACE_SECONDS = 1.0
+
+
 def join_io_threads_before_deadline(
     threads: list[threading.Thread],
     deadline: float | None,
@@ -318,7 +322,7 @@ class CommandStreamIO:
             kill_command_process_group(process)
             process.wait()
             for thread in self.threads:
-                thread.join()
+                thread.join(timeout=KILLED_PIPE_GRACE_SECONDS)
             if isinstance(exc, subprocess.TimeoutExpired):
                 raise subprocess.TimeoutExpired(
                     command,

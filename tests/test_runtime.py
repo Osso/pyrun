@@ -717,6 +717,14 @@ helper_using_subprocess.run_child()
 
         self.assertEqual(found, [[], [], ["link/sub/a.txt"]])
 
+    def test_timeout_holds_when_a_detached_process_keeps_the_output_pipe(self):
+        start = time.monotonic()
+        result = self.eval("cli.sh('-c', 'setsid sleep 5 & echo x').timeout(0.5).capture().run()")
+
+        self.assertLess(time.monotonic() - start, 4)
+        self.assertEqual(result["type"], "error", result)
+        self.assertIn("timed out", result["error"])
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

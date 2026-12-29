@@ -90,7 +90,10 @@ def parse_hunks(patch_text: str) -> list[PatchHunk]:
         index += 1
         body: list[str] = []
         while index < len(lines) and not lines[index].startswith("@@"):
-            body.append(lines[index])
+            if lines[index].startswith("\\ No newline"):
+                body[-1] = body[-1].removesuffix("\n")
+            else:
+                body.append(lines[index])
             index += 1
         hunks.append(PatchHunk(old_start, old_count, new_start, new_count, body))
     if not hunks:
@@ -127,8 +130,6 @@ def apply_hunk_lines(
     original: list[str], output: list[str], hunk: PatchHunk, cursor: int, path: str
 ) -> int:
     for line in hunk.lines:
-        if line.startswith("\\ No newline"):
-            continue
         marker = line[:1]
         text = line[1:]
         if marker == " ":

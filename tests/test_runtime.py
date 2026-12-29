@@ -679,6 +679,17 @@ helper_using_subprocess.run_child()
 
         self.assertEqual(text, "1\nnew\n2\n3\n")
 
+    def test_tools_file_patch_keeps_a_missing_final_newline(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            Path(tmp, "note.txt").write_text("a\nb")
+            patch = "@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+B\n\\ No newline at end of file\n"
+            result = self.eval(f"tools.file.patch('note.txt', {patch!r})")
+            text = Path(tmp, "note.txt").read_text()
+
+        self.assertEqual(result["type"], "completed", result)
+        self.assertEqual(text, "a\nB")
+
     def test_tools_file_patch_rejects_deletion_diff(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")

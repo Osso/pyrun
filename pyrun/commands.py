@@ -248,9 +248,7 @@ class CommandBuilder:
 
     def _run_to_files(self, timeout: float | None) -> CommandResult:
         merge_stderr = self._start_to_files()
-        result = self._without_files(output_path=None)._run(merge_stderr, timeout)
-        if self.output_path is not None:
-            write_text_file(self.output_path, result.stdout)
+        result = self._without_files()._run(merge_stderr, timeout)
         self._write_files(result)
         if not self.capture_result:
             self._forward_other_streams(result)
@@ -262,8 +260,8 @@ class CommandBuilder:
         self.file_command.started = True
         return self.file_targets[0][0] == "combined"
 
-    def _without_files(self, **changes: Any) -> CommandBuilder:
-        return self._copy(file_targets=(), file_command=None, **changes)
+    def _without_files(self) -> CommandBuilder:
+        return self._copy(file_targets=(), file_command=None)
 
     def _write_files(self, result: CommandResult) -> None:
         for stream, path in self.file_targets:

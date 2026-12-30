@@ -1327,6 +1327,17 @@ for _ in range(10):
             ):
                 self.assertEqual(store.evaluate(f"{command}{chain}.run()")["console"], console, chain)
 
+    def test_output_with_stderr_file_preserves_binary_stdout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = bytes(range(256)) + b"\r\n\xff"
+            script = f"import sys; sys.stdout.buffer.write({payload!r}); sys.stderr.write('err'); sys.exit(9)"
+            command = CommandBuilder(Session(cwd=Path(tmp)), sys.executable)("-c", script)
+            code = command.output("out.bin").stderr_to_file("err.txt").run()
+
+            self.assertEqual(code, 9)
+            self.assertEqual(Path(tmp, "out.bin").read_bytes(), payload)
+            self.assertEqual(Path(tmp, "err.txt").read_text(), "err")
+
     def test_command_builder_output_preserves_binary_stdout(self):
         with tempfile.TemporaryDirectory() as tmp:
             payload = b"\x1f\x8b\x08\x00\xff\r\nend"

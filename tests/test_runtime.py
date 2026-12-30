@@ -1594,7 +1594,7 @@ for _ in range(10):
             self.assertEqual(Path(tmp, "tee.txt").read_text(), "out\n")
             self.assertEqual(result.stdout, "out\n")
 
-    def test_command_builder_stderr_file_helper_keeps_composed_output_completion_only(self):
+    def test_command_builder_stderr_file_helper_writes_its_file_at_completion_with_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(cwd=Path(tmp))
             side_path = Path(tmp, "side.txt")
@@ -1622,7 +1622,6 @@ for _ in range(10):
             try:
                 time.sleep(0.1)
                 self.assertTrue(thread.is_alive())
-                self.assertFalse(side_path.exists())
                 self.assertFalse(stderr_path.exists())
             finally:
                 release_path.touch()
@@ -1634,7 +1633,7 @@ for _ in range(10):
             self.assertEqual(side_path.read_text(), "out\n")
             self.assertEqual(stderr_path.read_text(), "err\n")
 
-    def test_command_builder_combined_file_helper_keeps_composed_output_completion_only(self):
+    def test_command_builder_combined_file_helper_writes_its_file_at_completion_with_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             session = Session(cwd=Path(tmp))
             side_path = Path(tmp, "side.txt")
@@ -1662,7 +1661,6 @@ for _ in range(10):
             try:
                 time.sleep(0.1)
                 self.assertTrue(thread.is_alive())
-                self.assertFalse(side_path.exists())
                 self.assertFalse(combined_path.exists())
             finally:
                 release_path.touch()

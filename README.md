@@ -402,10 +402,11 @@ resolved path before process output begins and writes stdout bytes unchanged as
 they arrive. The stdout goes only to the file; stderr still shows. Forwarded and captured text normalizes newlines and replaces invalid
 byte sequences with `�`. A stdout piped into another command, `bytes` input and
 `stdin_file` pass bytes unchanged.
-`.tee(path)`, `.stderr_to_file(path)` and `.combined_to_file(path)` also need `.run()`. They write their files when
-the command ends. A script that does not start such a command ends with an error.
-`.spawn()` reads the pipes and writes the `.output(path)` file from the start, also without `.wait()`,
-until the evaluation ends.
+With `.run()`, `.tee(path)`, `.stderr_to_file(path)` and `.combined_to_file(path)` write their files when the command ends.
+A script that does not start such a command ends with an error.
+With `.spawn()`, `.output(path)` gives the child the stdout file directly, and `.stderr_to_file(path)` does the
+same for stderr. Use `.combined_to_file(path)` for both streams in one file. These files stay writable after
+Pyrun exits. `.wait()` reads them back; if an unwaited output pipe is still open at script end, Pyrun warns.
 
 `.run()` keeps at most 64 Mi characters of each stream in memory. Beyond that,
 the stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned

@@ -8,7 +8,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import ExitStack
 from dataclasses import dataclass, field
+from io import BufferedWriter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +21,7 @@ from .command_io import (
     CommandStreamIO,
     _process_ids,
     kill_command_process_group,
+    open_command_output_file,
     start_command_process,
 )
 from .data_helpers import serialize_delimited_rows, write_text_file
@@ -277,41 +280,80 @@ class CommandBuilder:
             sys.stderr.write(result.stderr)
             sys.stderr.flush()
 
-    def spawn(self) -> ProcessHandle | TmuxProcessHandle:
+    def _spawn_redirects(self) -> tuple[Path | None, Path | None, bool]:
+        stdout, stderr, merged = self.output_path, None, False
         if self.file_targets:
-            raise ValueError("spawn() writes only the file of .output(path)")
+            merged = self._start_to_files()
+            for stream, path in self.file_targets:
+                if stream == "stderr" and stderr is None:
+                    stderr = path
+                elif stream != "stderr" and stdout is None:
+                    stdout = path
+                else:
+                    raise ValueError("spawn() allows only one file per output stream")
+            if stdout is not None and stdout == stderr:
+                raise ValueError(
+                    "use .combined_to_file(path) to send both streams to one file"
+                )
+        return stdout, stderr, merged
+
+    def spawn(self) -> ProcessHandle | TmuxProcessHandle:
         self._require_approval()
         stdin, upstream_results = self._resolve_stdin()
         if self.tmux_name is not None:
+            if self.file_targets:
+                raise ValueError("tmux spawn() writes only the file of .output(path)")
             if stdin is not None:
                 raise ValueError("tmux commands do not support composed stdin")
             return spawn_tmux_command(self, upstream_results)
-        streams = CommandStreamIO(self.output_path, merge_stderr=False)
-        try:
-            process = self._start_process(stdin, merge_stderr=False)
-        except BaseException as exc:
-            streams.close(exc)
-            raise
+        stdout_path, stderr_path, merged = self._spawn_redirects()
+        with ExitStack() as files:
+            stdout = (
+                files.enter_context(open_command_output_file(stdout_path))
+                if stdout_path
+                else None
+            )
+            stderr = (
+                files.enter_context(open_command_output_file(stderr_path))
+                if stderr_path
+                else None
+            )
+            process = self._start_process(stdin, merged, stdout=stdout, stderr=stderr)
+        streams = CommandStreamIO(None, merged)
         streams.start(process, stdin)
-        return ProcessHandle(
+        handle = ProcessHandle(
             id=next(_process_ids),
             pid=process.pid,
             program=self.program,
             args=self.args,
             process=process,
             streams=streams,
+            stdout_path=stdout_path,
+            stderr_path=stderr_path,
             upstream_results=upstream_results,
             timeout_seconds=self.timeout_seconds,
         )
+        if process.stdout is not None or process.stderr is not None:
+            self.session.spawned_with_pipes.append(handle)
+        return handle
 
     def _start_process(
-        self, stdin: str | bytes | None, merge_stderr: bool
+        self,
+        stdin: str | bytes | None,
+        merge_stderr: bool,
+        *,
+        stdout: BufferedWriter | None = None,
+        stderr: BufferedWriter | None = None,
     ) -> subprocess.Popen[bytes]:
         return start_command_process(
             [self.program, *self.args],
             stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT if merge_stderr else subprocess.PIPE,
+            stdout=subprocess.PIPE if stdout is None else stdout,
+            stderr=subprocess.STDOUT
+            if merge_stderr
+            else subprocess.PIPE
+            if stderr is None
+            else stderr,
             cwd=self.working_dir or self.session.cwd,
             env=self._subprocess_env(),
             shell=False,
@@ -474,6 +516,8 @@ class ProcessHandle:
     args: tuple[str, ...]
     process: subprocess.Popen[bytes]
     streams: CommandStreamIO
+    stdout_path: Path | None = None
+    stderr_path: Path | None = None
     upstream_results: tuple[CommandResult, ...] = ()
     timeout_seconds: float | None = None
     _result: CommandResult | None = None
@@ -499,19 +543,31 @@ class ProcessHandle:
             self.streams.wait(
                 self.process, [self.program, *self.args], effective_timeout, deadline
             )
-        finally:
+            self.streams.read_redirects(self.stdout_path, self.stderr_path)
             result = CommandResult(
                 stdout=self.streams.stdout.text(),
                 stderr=self.streams.stderr_text(),
                 exit_code=self.process.returncode,
                 upstream_results=self.upstream_results,
             )
+        finally:
             output_error = self.streams.close(sys.exception())
         if self.streams.input_errors:
             raise self.streams.input_errors[0]
         if output_error is not None:
             raise output_error
         return result
+
+    def warn_open_output_pipes(self) -> None:
+        if any(
+            pipe is not None and not pipe.closed
+            for pipe in (self.process.stdout, self.process.stderr)
+        ):
+            print(
+                f"pyrun: {self.program}: output pipes are still open at script end; "
+                "use .output(path) for stdout, .combined_to_file(path) for both, or .wait()",
+                file=sys.stderr,
+            )
 
     def kill(self) -> bool:
         return kill_command_process_group(self.process)

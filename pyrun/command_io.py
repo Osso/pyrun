@@ -10,6 +10,7 @@ import json
 import locale
 import os
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -334,6 +335,14 @@ class CommandStreamIO:
                 ) from exc
             raise
         return returncode
+
+    def read_redirects(
+        self, stdout_path: Path | None, stderr_path: Path | None
+    ) -> None:
+        for path, capture in ((stdout_path, self.stdout), (stderr_path, self.stderr)):
+            if path is not None and stat.S_ISREG(path.stat().st_mode):
+                with path.open("rb") as stream:
+                    pump_command_stream(stream, capture, None, self.output_errors)
 
     def stderr_text(self) -> str:
         return "" if self.merge_stderr else self.stderr.text()

@@ -444,6 +444,7 @@ class Session:
     approval_counter: int = 0
     # The commands of the present evaluation with a method such as tee().
     file_commands: list[FileCommand] = field(default_factory=list)
+    spawned_with_pipes: list[ProcessHandle] = field(default_factory=list)
 
     def build_globals(self, pi: Any | None = None) -> dict[str, Any]:
         host = Host(self)
@@ -660,20 +661,25 @@ class SessionStore:
                 empty_stdin(),
                 session_local_os_cwd(session),
             ):
-                value = evaluate_python(
-                    code, session.build_globals(pi_global), allow_rg=session.auto_approve
-                )
-                if unstarted := unstarted_text(session.file_commands):
-                    raise RuntimeError(unstarted)
-                value = to_json_value(value)
-                flush_streaming_consoles(stdout, stderr)
+                try:
+                    value = evaluate_python(
+                        code,
+                        session.build_globals(pi_global),
+                        allow_rg=session.auto_approve,
+                    )
+                    if unstarted := unstarted_text(session.file_commands):
+                        raise RuntimeError(unstarted)
+                    value = to_json_value(value)
+                finally:
+                    flush_streaming_consoles(stdout, stderr)
+                    for handle in session.spawned_with_pipes:
+                        handle.warn_open_output_pipes()
+                    session.spawned_with_pipes.clear()
         except ApprovalRequired as exc:
-            flush_streaming_consoles(stdout, stderr)
             return evaluation_result(
                 "needs_approval", code, console_history, approval=exc.approval
             )
         except (Exception, SystemExit) as exc:  # noqa: BLE001 - error is returned to JSONL caller.
-            flush_streaming_consoles(stdout, stderr)
             unstarted = unstarted_text(session.file_commands)
             if isinstance(exc, SystemExit) and exc.code in (None, 0):
                 if unstarted:

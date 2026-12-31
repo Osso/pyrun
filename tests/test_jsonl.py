@@ -750,11 +750,12 @@ wait
         with tempfile.TemporaryDirectory() as tmp:
             code = f"""host.cd({tmp!r})
 p = cli.sh('-c', {child_code!r}).output('out').spawn()
+worker_path = Path({tmp!r}, 'worker')
 for _ in range(200):
-    if Path('worker').exists() and Path('worker').read_text().endswith('\\n'):
+    if worker_path.exists() and worker_path.read_text().endswith('\\n'):
         break
     time.sleep(0.02)
-assert Path('worker').exists()
+assert worker_path.read_text().endswith('\\n')
 p.pid
 """
             runner = subprocess.run(

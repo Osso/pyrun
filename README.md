@@ -179,13 +179,13 @@ Evaluations may also use `from pi import *` to import these helper namespaces,
 including `cli`, without changing the optional `pi` bridge object.
 A helper raises `ValueError` for an unknown name in its options dictionary.
 
-- `json`: Python standard-library module, available without `import json` in every evaluation.
-- `Path` (`pathlib.Path`), `os`, `re`, `sys`, `time`, `collections`, `difflib`, `glob`, `hashlib`, `shutil`, `struct`: also available without an import.
+- Preloaded: `json`, `datetime`, `timedelta`, `timezone`, and `re` (including `re.subn`). Imports still work.
+- `Path` (`pathlib.Path`), `os`, `sys`, `time`, `collections`, `difflib`, `glob`, `hashlib`, `shutil`, `struct`: also available without an import.
 - `ctx`: persistent dict-like object with attribute access.
 - `host.cwd()`, `host.cd(path)`.
 - `fs.read(path)`, `fs.write(path, content)`, `fs.exists(path)`,
   `fs.remove(path)`, `fs.glob(pattern)` (`**` matches all directory levels, without entering linked directories).
-- `fs.write_json(path, value, indent=2)`: writes JSON plus a trailing newline.
+- `fs.read_json(path)` parses JSON. `fs.write_json(path, value, indent=2)` writes JSON plus a trailing newline.
 - `fs.write_json_lines(path, values)` / `fs.write_jsonl(path, values)`: writes
   one JSON value per line.
 - `fs.write_csv(path, rows)` / `fs.write_tsv(path, rows)`: writes list rows or
@@ -239,8 +239,8 @@ A helper raises `ValueError` for an unknown name in its options dictionary.
   files or directories. Returns a result with `stdout`, `stderr`, `exit_code`,
   `text()`, `lines()`, and `json()`. `rg(pattern, ...)` is an alias for
   `rg.search`. Options: `fixed`, `ignore_case`, `files_with_matches`,
-  `max_count`, `glob`, `context`, `hidden`, and `json`. `context` is currently
-  accepted but output remains match lines only. `rg.files(...)` returns matching
+  `max_count`, `glob`, `context`, `hidden`, and `json`. `context` adds surrounding
+  lines to search output. `rg.files(...)` returns matching
   file paths. `rg.matches(...)` returns dictionaries with `path`, `line_number`,
   `line`, and `submatches` (`text`, `start`, `end`). Text files are decoded with
   replacement for invalid bytes.
@@ -378,7 +378,7 @@ producer = cli.python3('-c', 'print("hello")')
 consumer = cli.python3('-c', 'import sys; print(sys.stdin.read().upper())')
 consumer.input(producer).run()
 consumer.stdin_from(producer).run()  # legacy alias
-producer.pipe_to(consumer)
+producer.pipe_to(consumer).text()  # pipe_to already returns a captured result
 
 stderr_producer = cli.python3('-c', 'import sys; print("warning", file=sys.stderr)')
 consumer.stdin_from(stderr_producer.stderr_stream()).run()

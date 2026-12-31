@@ -534,6 +534,18 @@ helper_using_subprocess.run_child()
         self.assertEqual(opened[3], [{"name": "apples", "count": "2"}])
         self.assertEqual(opened[4], "plain text")
 
+    def test_read_json_does_not_depend_on_the_extension(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.eval(f"host.cd({tmp!r})")
+            result = self.eval(
+                "fs.write_json('data', {'values': [1, None]})\nfs.read_json('data')"
+            )
+            self.assertEqual(result["value"], {"values": [1, None]})
+            Path(tmp, "invalid").write_text("{")
+            self.assertIn(
+                "JSONDecodeError", self.eval("fs.read_json('invalid')")["error"]
+            )
+
     def test_fs_write_jsonl_alias_and_list_rows(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.eval(f"host.cd({tmp!r})")
@@ -2430,6 +2442,16 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
         self.assertEqual(result.stdout, "err\n!")
         self.assertEqual(result.upstream_results[0].stderr, "err\n")
 
+    def test_capture_on_a_result_points_to_already_captured_output(self):
+        for code in (
+            "cli.echo('a').pipe_to(cli.cat()).capture()",
+            "r = cli.echo('a').capture().run()\nr.capture()",
+        ):
+            self.assertIn(
+                "already captured: use cli.x().pipe_to(cli.y()).text() or cli.x().capture().run()",
+                self.eval(code)["error"],
+            )
+
     def test_command_builder_pipe_to_returns_downstream_with_upstream_nonzero_metadata(
         self,
     ):
@@ -2723,6 +2745,51 @@ remote = tools.ssh({'host': 'server.test', 'user': 'alice', 'port': 2222, 'passw
         )
         self.assertEqual(json_rows[0]["type"], "match")
         self.assertEqual(json_rows[0]["data"]["path"], "src/alpha.txt")
+
+    def test_rg_context_adds_lines_without_changing_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "data").write_text(
+                "pre\nhit\nmid\nhit\npost\nskip\npre\nhit\nend\n"
+            )
+            self.eval(f"host.cd({tmp!r})")
+            result = self.eval("rg.search('hit', 'data', {'context': 1})")["value"]
+            self.assertEqual(
+                result["lines"],
+                [
+                    "data-1-pre",
+                    "data:2:hit",
+                    "data-3-mid",
+                    "data:4:hit",
+                    "data-5-post",
+                    "--",
+                    "data-7-pre",
+                    "data:8:hit",
+                    "data-9-end",
+                ],
+            )
+            code = "rg.search('hit', 'data', {'context': 1, 'json': True, 'max_count': 1}).json()"
+            rows = self.eval(code)["value"]
+            self.assertEqual(
+                [(r["type"], r["data"]["line"]) for r in rows],
+                [
+                    ("context", "pre"),
+                    ("match", "hit"),
+                    ("context", "mid"),
+                ],
+            )
+            self.assertEqual(
+                len(self.eval("rg.matches('hit', 'data', {'context': 1})")["value"]), 3
+            )
+            self.assertIn(
+                "non-negative integer",
+                self.eval("rg.search('hit', 'data', {'context': -1})")["error"],
+            )
+            self.assertEqual(
+                self.eval("rg.search('missing', 'data', {'context': 1})")["value"][
+                    "exit_code"
+                ],
+                1,
+            )
 
     def test_sqlite_query_returns_dict_rows_and_resolves_relative_database(self):
         with tempfile.TemporaryDirectory() as tmp:

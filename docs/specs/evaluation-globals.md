@@ -4,7 +4,7 @@ Pyrun supplies evaluation globals through `Session.build_globals()` in `pyrun/ru
 
 ## What it must do
 
-- [x] Expose the standard-library `json` module without an explicit import.
+- [x] Expose `json` and the `datetime`, `timedelta`, and `timezone` classes without an explicit import. Explicit imports still work.
 - [x] Expose `pathlib.Path` as `Path` and the `os`, `re`, `sys`, `time`, `collections`, `difflib`, `glob`, `hashlib`, `shutil` and `struct` modules without an explicit import.
 - [x] Support JSON encoding and decoding across successive evaluations and separate sessions.
 - [x] Preserve `ctx` between named evaluations. The `pi` import hook must see current globals without keeping temporary objects alive until cyclic garbage collection.

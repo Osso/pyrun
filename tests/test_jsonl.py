@@ -149,6 +149,42 @@ class JsonlProtocolTests(unittest.TestCase):
         self.assertEqual(result["type"], "completed")
         self.assertEqual(result["value"], ["b", "/", "aya", True, True, 2])
 
+    def test_datetime_classes_are_preloaded_and_importable(self):
+        code = "(datetime(2025, 1, 1, tzinfo=timezone.utc) + timedelta(days=1)).isoformat()"
+        for imports in (
+            "",
+            "from datetime import datetime, timedelta, timezone\n",
+            "import datetime\nfrom datetime import timedelta, timezone\n",
+        ):
+            script = imports + (
+                code.replace("datetime(", "datetime.datetime(")
+                if imports.startswith("import")
+                else code
+            )
+            result = self.handle(json.dumps({"code": script}))
+            self.assertEqual(result["type"], "completed", result)
+            self.assertEqual(result["value"], "2025-01-02T00:00:00+00:00")
+
+    def test_subn_counts_template_and_callable_replacements(self):
+        code = r"""from re import subn
+[re.subn(r'(a)', r'<\1>', 'AaA', count=2, flags=re.I),
+ subn('a$', lambda m: m[0].upper(), 'a\n'),
+ re.subn('x*', '-', 'ab'), re.subn('a', 'b', 'aaa', count=-1),
+ re.subn('z', 'b', 'aaa'), [list(re.subn(rb'(a)', rb'\1b', b'aa')[0]), re.subn(b'a', b'ab', b'aa')[1]]]"""
+        result = self.handle(json.dumps({"code": code}))
+        self.assertEqual(result["type"], "completed", result)
+        self.assertEqual(
+            result["value"],
+            [
+                ["<A><a>A", 2],
+                ["A\n", 1],
+                ["-a-b-", 3],
+                ["aaa", 0],
+                ["aaa", 0],
+                [[97, 98, 97, 98], 2],
+            ],
+        )
+
     def test_modules_that_agents_use_without_an_import_are_preloaded(self):
         code = (
             "[glob.glob('/et[c]'), hashlib.sha256(b'').hexdigest()[:4], "

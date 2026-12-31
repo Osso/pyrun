@@ -17,6 +17,7 @@ import time
 import types
 import weakref
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -463,6 +464,9 @@ class Session:
         globals_map = _EvalGlobals(
             {
                 "json": json,
+                "datetime": datetime,
+                "timedelta": timedelta,
+                "timezone": timezone,
                 "Path": Path,
                 "os": os,
                 "re": re,
@@ -573,6 +577,9 @@ class FileSystem:
     def read(self, path: str | os.PathLike[str]) -> str:
         return self._resolve(path).read_text()
 
+    def read_json(self, path: str | os.PathLike[str]) -> Any:
+        return self.open(path, "json")
+
     def write(self, path: str | os.PathLike[str], content: str) -> bool:
         target = self._resolve(path)
         approve_fs_write(self._session, target)
@@ -626,6 +633,12 @@ class FileSystem:
 def format_evaluation_error(exc: BaseException) -> str:
     """`Error: <ExceptionType>: <message>`, or `Error: <ExceptionType>` without a message."""
     message = str(exc)
+    if (
+        isinstance(exc, AttributeError)
+        and exc.name == "capture"
+        and isinstance(exc.obj, CommandResult)
+    ):
+        message += "; the result is already captured: use cli.x().pipe_to(cli.y()).text() or cli.x().capture().run()"
     name = type(exc).__name__
     return f"Error: {name}: {message}" if message else f"Error: {name}"
 

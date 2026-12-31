@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -164,8 +165,11 @@ class RgNamespace:
         self, pattern: str, paths: Any = None, options: dict[str, Any] | None = None
     ) -> SearchResult:
         normalized = normalize_rg_options(options or {})
-        matches = collect_rg_matches(self._session, pattern, paths, normalized)
-        stdout = render_rg_stdout(matches, normalized)
+        rows = collect_rg_matches(
+            self._session, pattern, paths, normalized, context=normalized["context"]
+        )
+        matches = [row for row in rows if row["submatches"]]
+        stdout = render_rg_stdout(rows, normalized)
         return SearchResult(
             stdout=stdout,
             stderr="",
@@ -204,13 +208,17 @@ class SearchResult:
 
     def json(self) -> Any:
         if self.json_mode:
-            return [rg_json_event(match) for match in self.matches]
+            return [json.loads(line) for line in self.stdout.split("\n") if line]
         return json.loads(self.stdout)
 
 
 def normalize_rg_options(options: dict[str, Any]) -> dict[str, Any]:
     reject_unknown_options("rg", options, RG_OPTIONS)
     normalized = dict(options)
+    context = normalized.get("context", 0)
+    if type(context) is not int or context < 0:
+        raise ValueError("rg context must be a non-negative integer")
+    normalized["context"] = context if not normalized.get("files_with_matches") else 0
     if isinstance(normalized.get("glob"), str):
         normalized["glob"] = [normalized["glob"]]
     elif normalized.get("glob") is None:
@@ -219,29 +227,43 @@ def normalize_rg_options(options: dict[str, Any]) -> dict[str, Any]:
 
 
 def collect_rg_matches(
-    session: Session, pattern: str, paths: Any, options: dict[str, Any]
+    session: Session,
+    pattern: str,
+    paths: Any,
+    options: dict[str, Any],
+    *,
+    context: int = 0,
 ) -> list[dict[str, Any]]:
     compiled = compile_rg_pattern(pattern, options)
+    limit = options.get("max_count")
     results: list[dict[str, Any]] = []
-    per_file_counts: dict[str, int] = {}
     for path in iter_rg_files(session, paths, options):
         display = format_path(path, session.cwd, False)
-        for line_number, line in enumerate(read_text_lines(path), start=1):
-            submatches = find_rg_submatches(compiled, line, pattern, options)
-            if not submatches:
-                continue
-            limit = options.get("max_count")
-            if limit is not None and per_file_counts.get(display, 0) >= int(limit):
+        lines = read_text_lines(path)
+        matches = {}
+        for index, line in enumerate(lines):
+            if limit is not None and len(matches) >= int(limit):
                 break
-            match = {
-                "path": display,
-                "line_number": line_number,
-                "line": line,
-                "submatches": submatches,
-            }
-            results.append(match)
-            per_file_counts[display] = per_file_counts.get(display, 0) + 1
+            if submatches := find_rg_submatches(compiled, line, pattern, options):
+                matches[index] = submatches
+        results.extend(rg_rows(display, lines, matches, context))
     return results
+
+
+def rg_rows(
+    path: str, lines: list[str], matches: dict[int, list[dict[str, Any]]], context: int
+) -> Iterator[dict[str, Any]]:
+    next_index = 0
+    for index in matches:
+        start = max(next_index, index - context)
+        next_index = min(len(lines), index + context + 1)
+        for number in range(start, next_index):
+            yield {
+                "path": path,
+                "line_number": number + 1,
+                "line": lines[number],
+                "submatches": matches.get(number, []),
+            }
 
 
 def compile_rg_pattern(pattern: str, options: dict[str, Any]) -> re.Pattern[str] | None:
@@ -336,13 +358,22 @@ def render_rg_stdout(matches: list[dict[str, Any]], options: dict[str, Any]) -> 
     if options.get("files_with_matches"):
         lines = sorted({match["path"] for match in matches})
     else:
-        lines = [
-            f"{match['path']}:{match['line_number']}:{match['line']}"
-            for match in matches
-        ]
+        lines = render_rg_lines(matches, options["context"])
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def rg_json_event(match: dict[str, Any]) -> dict[str, Any]:
-    return {"type": "match", "data": match}
+def render_rg_lines(rows: list[dict[str, Any]], context: int) -> list[str]:
+    lines = []
+    previous = None
+    for row in rows:
+        path, number = row["path"], row["line_number"]
+        if context and previous is not None and previous != (path, number - 1):
+            lines.append("--")
+        separator = ":" if row["submatches"] else "-"
+        lines.append(f"{path}{separator}{number}{separator}{row['line']}")
+        previous = path, number
+    return lines
 
+
+def rg_json_event(match: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "match" if match["submatches"] else "context", "data": match}

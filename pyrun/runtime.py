@@ -34,6 +34,7 @@ from .command_io import (
     copy_chunk_to_output,
     feed_command_stdin,
     join_io_threads_before_deadline,
+    kill_command_groups_after_grace,
     kill_command_process_group,
     open_command_output_file,
     prune_stale_spills,
@@ -444,7 +445,15 @@ class Session:
     approval_counter: int = 0
     # The commands of the present evaluation with a method such as tee().
     file_commands: list[FileCommand] = field(default_factory=list)
-    spawned_with_pipes: list[ProcessHandle] = field(default_factory=list)
+    spawned_commands: list[ProcessHandle] = field(default_factory=list)
+
+    def stop_spawned_commands(self, stderr: StreamingConsole) -> None:
+        handles, self.spawned_commands = self.spawned_commands, []
+        terminated = []
+        for handle in handles:
+            if handle.terminate_uncollected(stderr):
+                terminated.append(handle.process)
+        kill_command_groups_after_grace(terminated)
 
     def build_globals(self, pi: Any | None = None) -> dict[str, Any]:
         host = Host(self)
@@ -672,9 +681,7 @@ class SessionStore:
                     value = to_json_value(value)
                 finally:
                     flush_streaming_consoles(stdout, stderr)
-                    for handle in session.spawned_with_pipes:
-                        handle.warn_open_output_pipes()
-                    session.spawned_with_pipes.clear()
+                    session.stop_spawned_commands(stderr)
         except ApprovalRequired as exc:
             return evaluation_result(
                 "needs_approval", code, console_history, approval=exc.approval

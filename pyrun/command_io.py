@@ -53,19 +53,40 @@ def stop_commands_on_sigterm() -> None:
     signal.signal(signal.SIGTERM, stop)
 
 
+def signal_command_group(pid: int, signum: int) -> bool:
+    try:
+        os.killpg(pid, signum)
+        return True
+    except ProcessLookupError:
+        return False
+
+
 def kill_command_process_group(process: subprocess.Popen[Any]) -> bool:
     if os.name == "posix":
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-            return True
-        except ProcessLookupError:
-            return False
+        return signal_command_group(process.pid, signal.SIGKILL)
 
     try:
         process.kill()
         return True
     except ProcessLookupError:
         return False
+
+
+def kill_command_groups_after_grace(processes: list[subprocess.Popen[bytes]]) -> None:
+    """Reap leaders and give all terminated groups the same grace period."""
+    deadline = time.monotonic() + 0.5
+    while processes:
+        for process in processes:
+            process.poll()
+        processes = [p for p in processes if signal_command_group(p.pid, 0)]
+        delay = min(0.005, deadline - time.monotonic())
+        if not processes or delay <= 0:
+            break
+        time.sleep(delay)
+    for process in processes:
+        kill_command_process_group(process)
+    for process in processes:
+        process.wait()
 
 
 TEXT_ENCODING = "utf-8" if sys.flags.utf8_mode else locale.getencoding()

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from io import BufferedWriter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TextIO
 
 from . import command_io
 from .command_io import (
@@ -21,6 +22,7 @@ from .command_io import (
     _process_ids,
     kill_command_process_group,
     open_command_output_file,
+    signal_command_group,
     start_command_process,
 )
 from .data_helpers import serialize_delimited_rows, write_text_file
@@ -307,8 +309,7 @@ class CommandBuilder:
             timeout_seconds=self.timeout_seconds,
             stdout_path=self.output_path,
         )
-        if process.stdout is not None or process.stderr is not None:
-            self.session.spawned_with_pipes.append(handle)
+        self.session.spawned_commands.append(handle)
         return handle
 
     def _start_process(
@@ -526,16 +527,19 @@ class ProcessHandle:
             raise output_error
         return result
 
-    def warn_open_output_pipes(self) -> None:
-        if any(
-            pipe is not None and not pipe.closed
-            for pipe in (self.process.stdout, self.process.stderr)
-        ):
-            print(
-                f"pyrun: {self.program}: output pipes are still open at script end; "
-                "use .output(path) for stdout or .wait() to collect both streams.",
-                file=sys.stderr,
-            )
+    def terminate_uncollected(self, console: TextIO) -> bool:
+        if self._result is not None or self._failure is not None:
+            return False
+        # Reap an exited leader first. Its process group can still have workers.
+        self.process.poll()
+        if not signal_command_group(self.pid, signal.SIGTERM):
+            return False
+        console.write(
+            f"pyrun: Ending with the call: {self.program} (pid {self.pid}). "
+            "Use .wait() in this call to let it finish; "
+            "Pi can move long calls to the background.\n"
+        )
+        return True
 
     def kill(self) -> bool:
         return kill_command_process_group(self.process)

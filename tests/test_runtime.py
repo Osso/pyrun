@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 from pyrun import command_io, runtime
 from pyrun.runtime import CommandBuilder, Session, SessionStore, Tools
+from tests.process_helpers import is_running, wait_until
 
 
 @contextlib.contextmanager
@@ -903,7 +904,7 @@ for _ in range(10):
         self.assertEqual(result["type"], "error")
         self.assertIn("unexpected keyword argument", result["error"])
 
-    @unittest.skipUnless(os.name == "posix", "process groups are POSIX-specific")
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux process status")
     def test_command_builder_timeout_kills_descendants_holding_output_pipes(self):
         with tempfile.TemporaryDirectory() as tmp:
             pid_path = Path(tmp) / "child.pid"
@@ -916,20 +917,15 @@ for _ in range(10):
             started_at = time.monotonic()
 
             with self.assertRaises(subprocess.TimeoutExpired):
-                CommandBuilder(Session(), sys.executable)("-c", code).capture().run(timeout=0.5)
+                CommandBuilder(Session(), sys.executable)("-c", code).capture().run(
+                    timeout=0.5
+                )
 
             self.assertLess(time.monotonic() - started_at, 2)
             child_pid = int(pid_path.read_text())
-            for _ in range(20):
-                try:
-                    os.kill(child_pid, 0)
-                except ProcessLookupError:
-                    break
-                time.sleep(0.05)
-            else:
-                self.fail(f"descendant process {child_pid} survived timeout cleanup")
+            wait_until(lambda: not is_running(child_pid))
 
-    @unittest.skipUnless(os.name == "posix", "process groups are POSIX-specific")
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux process status")
     def test_process_handle_timeout_kills_descendants_holding_output_pipes(self):
         with tempfile.TemporaryDirectory() as tmp:
             pid_path = Path(tmp) / "child.pid"
@@ -947,14 +943,7 @@ for _ in range(10):
 
             self.assertLess(time.monotonic() - started_at, 2)
             child_pid = int(pid_path.read_text())
-            for _ in range(20):
-                try:
-                    os.kill(child_pid, 0)
-                except ProcessLookupError:
-                    break
-                time.sleep(0.05)
-            else:
-                self.fail(f"descendant process {child_pid} survived timeout cleanup")
+            wait_until(lambda: not is_running(child_pid))
 
     def test_cli_namespace_enforces_chainable_timeout(self):
         code = "import time; time.sleep(5)"

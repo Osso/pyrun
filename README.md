@@ -404,8 +404,10 @@ byte sequences with `�`. A stdout piped into another command, `bytes` input an
 `stdin_file` pass bytes unchanged.
 `.tee(path)`, `.stderr_to_file(path)` and `.combined_to_file(path)` require `.run()` and write their files when the command ends.
 A script that does not start such a command ends with an error.
-`.output(path).spawn()` gives the child the stdout file directly. The child can continue writing to it after Pyrun exits.
-`.wait()` reads the file back. If an unwaited output pipe is still open at script end, Pyrun warns.
+`.output(path).spawn()` gives the child the stdout file directly. `.wait()` reads the file back.
+Use `.wait()` in this call to let a spawned command finish. Pi can move long calls to the background.
+At script end the runner names and stops each remaining spawned process group, even with file redirects.
+It sends `SIGTERM`, then `SIGKILL` after a short grace period. Sessions made with `tools.tmux` stay alive.
 
 `.run()` keeps at most 64 Mi characters of each stream in memory. Beyond that,
 the stream goes to `/var/tmp/pyrun-<stream>-*.log`, and the returned

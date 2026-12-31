@@ -2,6 +2,7 @@ import ctypes
 import io
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -14,27 +15,12 @@ from unittest import mock
 from pyrun import command_io
 from pyrun.jsonl import handle_line, main, run_jsonl
 from pyrun.runtime import SessionStore, StreamingConsole
+from tests.process_helpers import is_running, wait_until
 
 
 class InteractiveInput(io.StringIO):
     def isatty(self):
         return True
-
-
-def is_running(pid: int) -> bool:
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text()
-    except FileNotFoundError:
-        return False
-    return stat.rpartition(") ")[2][0] != "Z"
-
-
-def wait_until(condition) -> None:
-    deadline = time.monotonic() + 5
-    while not condition():
-        if time.monotonic() > deadline:
-            raise AssertionError("condition not met within 5 seconds")
-        time.sleep(0.02)
 
 
 class JsonlProtocolTests(unittest.TestCase):
@@ -747,21 +733,30 @@ class JsonlProtocolTests(unittest.TestCase):
         )
         self.assertEqual("".join(responses[2]["console"]).strip(), "b")
 
-    def test_spawn_stdout_keeps_writing_after_runner_exits(self):
-        # Adopt the orphan so the test can check its actual wait status.
+    def test_spawn_group_ends_with_the_call(self):
+        # Adopt the worker so the test can check its actual wait status.
         prctl = ctypes.CDLL(None, use_errno=True).prctl
         set_subreaper, get_subreaper = 36, 37
         original = ctypes.c_int()
         self.assertEqual(prctl(get_subreaper, ctypes.byref(original), 0, 0, 0), 0)
         self.assertEqual(prctl(set_subreaper, 1, 0, 0, 0), 0)
         self.addCleanup(prctl, set_subreaper, original.value, 0, 0, 0)
-        child_code = (
-            "[ -f /proc/self/fd/1 ] || exit 71; i=0; until [ -f release ]; do "
-            'i=$((i+1)); [ "$i" -lt 250 ] || exit 124; sleep 0.02; done; '
-            r"printf 'first\nlast\n'"
-        )
+        child_code = r"""[ -f /proc/self/fd/1 ] || exit 71
+trap 'sleep 0.05; echo stopped; exit 0' TERM
+echo first
+sh -c 'trap "" TERM; echo $$ > worker; exec sleep 20' &
+wait
+"""
         with tempfile.TemporaryDirectory() as tmp:
-            code = f"host.cd({tmp!r})\ncli.sh('-c', {child_code!r}).output('out').spawn().pid"
+            code = f"""host.cd({tmp!r})
+p = cli.sh('-c', {child_code!r}).output('out').spawn()
+for _ in range(200):
+    if Path('worker').exists() and Path('worker').read_text().endswith('\\n'):
+        break
+    time.sleep(0.02)
+assert Path('worker').exists()
+p.pid
+"""
             runner = subprocess.run(
                 [sys.executable, "-m", "pyrun.jsonl"],
                 input=json.dumps({"code": code}) + "\n",
@@ -773,19 +768,46 @@ class JsonlProtocolTests(unittest.TestCase):
             result = json.loads(runner.stdout)
             self.assertEqual(result["type"], "completed", result)
             pid = result["value"]
-            output = Path(tmp, "out")
-            before = output.read_text()
-            Path(tmp, "release").touch()
-            self.assertEqual(os.waitpid(pid, 0), (pid, 0))
-            self.assertEqual(before, "")
-            self.assertEqual(output.read_text(), "first\nlast\n")
+            worker = int(Path(tmp, "worker").read_text())
+            self.assertFalse(is_running(pid))
+            wait_until(lambda: not is_running(worker))
+            _, status = os.waitpid(worker, 0)
+            self.assertEqual(os.waitstatus_to_exitcode(status), -signal.SIGKILL)
+            self.assertEqual(Path(tmp, "out").read_text(), "first\nstopped\n")
             self.assertEqual(
                 result["console"],
                 [
-                    "pyrun: sh: output pipes are still open at script end; "
-                    "use .output(path) for stdout or .wait() to collect both streams."
+                    f"pyrun: Ending with the call: sh (pid {pid}). "
+                    "Use .wait() in this call to let it finish; "
+                    "Pi can move long calls to the background."
                 ],
             )
+
+    def test_spawned_commands_stop_when_the_script_fails(self):
+        code = "print(cli.sleep('20').spawn().pid)\nraise ValueError('stop')"
+        result = self.handle(json.dumps({"code": code}))
+        self.assertEqual(result["type"], "error")
+        self.assertEqual(result["error"], "Error: ValueError: stop")
+        pid = int(result["console"][0])
+        self.assertFalse(is_running(pid))
+        self.assertIn(f"Ending with the call: sleep (pid {pid}).", result["console"][1])
+        self.assertEqual(self.handle('{"code":"1"}')["console"], [])
+
+    @unittest.skipUnless(shutil.which("tmux"), "tmux is required")
+    def test_tmux_session_stays_alive_after_the_call(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            socket = str(Path(tmp, "tmux"))
+            command = ["tmux", "-S", socket]
+            code = f"tools.tmux.command('-S', {socket!r}, 'new-session', '-d', '-s', 'survives', 'sleep', '20').run()"
+            try:
+                result = self.handle(json.dumps({"code": code}))
+                self.assertEqual((result["type"], result["value"]), ("completed", 0))
+                self.assertEqual(result["console"], [])
+                subprocess.run([*command, "has-session", "-t", "=survives"], check=True)
+            finally:
+                subprocess.run(
+                    [*command, "kill-server"], capture_output=True, check=False
+                )
 
     def test_sigterm_stops_commands_started_in_their_own_sessions(self):
         with tempfile.TemporaryDirectory() as tmp:

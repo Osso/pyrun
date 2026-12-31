@@ -747,7 +747,7 @@ class JsonlProtocolTests(unittest.TestCase):
         )
         self.assertEqual("".join(responses[2]["console"]).strip(), "b")
 
-    def test_spawn_redirects_keep_writing_after_runner_exits(self):
+    def test_spawn_stdout_keeps_writing_after_runner_exits(self):
         # Adopt the orphan so the test can check its actual wait status.
         prctl = ctypes.CDLL(None, use_errno=True).prctl
         set_subreaper, get_subreaper = 36, 37
@@ -755,49 +755,37 @@ class JsonlProtocolTests(unittest.TestCase):
         self.assertEqual(prctl(get_subreaper, ctypes.byref(original), 0, 0, 0), 0)
         self.assertEqual(prctl(set_subreaper, 1, 0, 0, 0), 0)
         self.addCleanup(prctl, set_subreaper, original.value, 0, 0, 0)
-        gate = 'i=0; until [ -f release ]; do i=$((i+1)); [ "$i" -lt 250 ] || exit 124; sleep 0.02; done; '
-        for redirects, expected in (
-            (".output('out')", {"out": "first\nlast\n"}),
-            (
-                ".output('out').stderr_to_file('err')",
-                {"out": "first\nlast\n", "err": "error\n"},
-            ),
-            (".combined_to_file('out')", {"out": "first\nlast\nerror\n"}),
-        ):
-            with (
-                self.subTest(redirects=redirects),
-                tempfile.TemporaryDirectory() as tmp,
-            ):
-                child_code = gate + r"printf 'first\nlast\n'"
-                if redirects != ".output('out')":
-                    child_code += r"; printf 'error\n' >&2"
-                code = f"host.cd({tmp!r})\ncli.sh('-c', {child_code!r}){redirects}.spawn().pid"
-                runner = subprocess.run(
-                    [sys.executable, "-m", "pyrun.jsonl"],
-                    input=json.dumps({"code": code}) + "\n",
-                    capture_output=True,
-                    text=True,
-                    timeout=5,
-                    check=True,
-                )
-                result = json.loads(runner.stdout)
-                self.assertEqual(result["type"], "completed", result)
-                pid = result["value"]
-                before = {name: Path(tmp, name).read_text() for name in expected}
-                Path(tmp, "release").touch()
-                self.assertEqual(os.waitpid(pid, 0), (pid, 0))
-                self.assertEqual(before, dict.fromkeys(expected, ""))
-                self.assertEqual(
-                    {name: Path(tmp, name).read_text() for name in expected}, expected
-                )
-                warning = (
+        child_code = (
+            "[ -f /proc/self/fd/1 ] || exit 71; i=0; until [ -f release ]; do "
+            'i=$((i+1)); [ "$i" -lt 250 ] || exit 124; sleep 0.02; done; '
+            r"printf 'first\nlast\n'"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            code = f"host.cd({tmp!r})\ncli.sh('-c', {child_code!r}).output('out').spawn().pid"
+            runner = subprocess.run(
+                [sys.executable, "-m", "pyrun.jsonl"],
+                input=json.dumps({"code": code}) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=True,
+            )
+            result = json.loads(runner.stdout)
+            self.assertEqual(result["type"], "completed", result)
+            pid = result["value"]
+            output = Path(tmp, "out")
+            before = output.read_text()
+            Path(tmp, "release").touch()
+            self.assertEqual(os.waitpid(pid, 0), (pid, 0))
+            self.assertEqual(before, "")
+            self.assertEqual(output.read_text(), "first\nlast\n")
+            self.assertEqual(
+                result["console"],
+                [
                     "pyrun: sh: output pipes are still open at script end; "
-                    "use .output(path) for stdout, .combined_to_file(path) for both, or .wait()"
-                )
-                self.assertEqual(
-                    result["console"],
-                    [warning] if redirects == ".output('out')" else [],
-                )
+                    "use .output(path) for stdout or .wait() to collect both streams."
+                ],
+            )
 
     def test_sigterm_stops_commands_started_in_their_own_sessions(self):
         with tempfile.TemporaryDirectory() as tmp:

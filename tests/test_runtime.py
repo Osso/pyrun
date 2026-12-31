@@ -2252,31 +2252,18 @@ raise SystemExit(0 if result.exit_code == 0 else 1)
 
     def test_command_builder_output_applies_to_spawn_wait(self):
         with tempfile.TemporaryDirectory() as tmp:
-            session = Session(cwd=Path(tmp))
-            result = (
-                CommandBuilder(session, sys.executable)("-c", "print('spawned')")
-                .output("spawned.txt")
-                .spawn()
-                .wait(timeout=5)
-            )
-            output = Path(tmp, "spawned.txt").read_text()
-
-        self.assertEqual(result.stdout, "spawned\n")
-        self.assertEqual(output, "spawned\n")
-
-    def test_spawn_wait_reads_stderr_and_combined_files(self):
-        with tempfile.TemporaryDirectory() as tmp:
             command = CommandBuilder(Session(cwd=Path(tmp)), sys.executable)(
-                "-c", r"import os; os.write(1, b'out\r\n'); os.write(2, b'err\xff\r\n')"
+                "-c", r"import os; os.write(1, b'out\xff\r\n'); os.write(2, b'err\r\n')"
             )
-            separate = command.output("out").stderr_to_file("err").spawn()
-            self.assertEqual(separate.lines(timeout=5), ["out"])
-            self.assertEqual(separate.wait().stderr, "err�\n")
-            self.assertEqual(separate.wait().exit_code, 0)
-            combined = command.combined_to_file("combined").spawn()
-            self.assertEqual(combined.text(timeout=5), "out\nerr�\n")
-            self.assertEqual(combined.wait().stderr, "")
-            self.assertEqual(Path(tmp, "combined").read_bytes(), b"out\r\nerr\xff\r\n")
+            handle = command.output("out").spawn()
+            self.assertEqual(handle.lines(timeout=5), ["out�"])
+            self.assertEqual(handle.text(), "out�\n")
+            self.assertEqual(handle.wait().stderr, "err\n")
+            self.assertEqual(handle.wait().exit_code, 0)
+            self.assertEqual(Path(tmp, "out").read_bytes(), b"out\xff\r\n")
+            with self.assertRaisesRegex(ValueError, r"spawn\(\) writes only"):
+                command.combined_to_file("combined").spawn()
+            self.assertFalse(Path(tmp, "combined").exists())
 
     def test_command_builder_spawn_wait_text_json_and_kill(self):
         handle = CommandBuilder(Session(), sys.executable)(

@@ -1717,7 +1717,13 @@ for _ in range(10):
         ).output("unused.txt")
 
         original_open = Path.open
-        Path.open = lambda *_args, **_kwargs: CloseFailingOutput()
+
+        def open_path(path, *args, **kwargs):
+            if path.name == "unused.txt":
+                return CloseFailingOutput()
+            return original_open(path, *args, **kwargs)
+
+        Path.open = open_path
         try:
             with self.assertRaises(subprocess.TimeoutExpired):
                 builder.capture().run(timeout=0.05)

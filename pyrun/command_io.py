@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import codecs
+import contextlib
 import fcntl
 import io
 import itertools
@@ -20,6 +21,8 @@ import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .approval import is_approval_pending
 
 
 def command_process_options() -> dict[str, Any]:
@@ -287,6 +290,7 @@ def copy_chunk_to_output(
 
 # A process that left the group keeps its pipes open after the group is killed.
 KILLED_PIPE_GRACE_SECONDS = 1.0
+APPROVAL_POLL_SECONDS = 1.0
 
 
 def join_io_threads_before_deadline(
@@ -340,8 +344,7 @@ class CommandStreamIO:
         deadline: float | None,
     ) -> int:
         try:
-            returncode = process.wait(timeout=remaining_seconds(deadline))
-            join_io_threads_before_deadline(self.threads, deadline, command, timeout)
+            returncode = self._wait_before_deadline(process, command, timeout, deadline)
         except BaseException as exc:
             kill_command_process_group(process)
             process.wait()
@@ -356,6 +359,27 @@ class CommandStreamIO:
                 ) from exc
             raise
         return returncode
+
+    def _wait_before_deadline(
+        self,
+        process: subprocess.Popen[bytes],
+        command: list[str],
+        timeout: float | None,
+        deadline: float | None,
+    ) -> int:
+        """The wait for an approval does not count; after it the command gets the full limit again."""
+        while True:
+            try:
+                returncode = process.wait(timeout=remaining_seconds(deadline))
+                join_io_threads_before_deadline(self.threads, deadline, command, timeout)
+                return returncode
+            except subprocess.TimeoutExpired:
+                if timeout is None or not is_approval_pending(process.pid):
+                    raise
+            while process.poll() is None and is_approval_pending(process.pid):
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    process.wait(timeout=APPROVAL_POLL_SECONDS)
+            deadline = time.monotonic() + timeout
 
     def read_redirected_stdout(self, path: Path | None) -> None:
         if path is not None and stat.S_ISREG(path.stat().st_mode):

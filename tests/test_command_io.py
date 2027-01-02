@@ -114,6 +114,31 @@ with patch("pyrun.commands.subprocess.Popen", side_effect=tracked_popen):
             assert set(threading.enumerate()) == threads_before
         ''')
 
+    def test_wait_for_an_approval_does_not_use_up_the_timeout(self):
+        self.run_isolated('''
+            import json, socket
+            uid = 2_000_000_000 + os.getpid()
+            listener = socket.socket(socket.AF_UNIX)
+            listener.bind(f"\\0pi-approve-{uid}")
+            listener.listen()
+            requests = []
+            def serve():
+                for status in ("pending", "pending", "none"):
+                    connection, _ = listener.accept()
+                    with connection, connection.makefile("rb") as lines:
+                        requests.append(json.loads(lines.readline()))
+                        connection.sendall(json.dumps({"status": status}).encode() + b"\\n")
+                listener.close()
+            server = threading.Thread(target=serve)
+            server.start()
+            with patch("pyrun.approval.os.getuid", return_value=uid):
+                result = CommandBuilder(Session(), "sh")("-c", "sleep 1.9; echo done; exit 7").capture().run(timeout=0.6)
+            server.join()
+            assert (result.exit_code, result.stdout) == (7, "done\\n"), result
+            assert requests[0]["pendingBelow"] > 0 and requests[0]["startTime"] > 0, requests
+            assert requests == requests[:1] * 3, requests
+        ''')
+
     def test_child_may_close_stdin_early(self):
         self.run_isolated('''
             code = "import os; os.close(0); print('done')"
